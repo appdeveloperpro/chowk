@@ -338,7 +338,7 @@ revoke all on function public.chowk_workspace_create_opinion_story(
 ) from public, anon;
 revoke all on function public.chowk_workspace_update_opinion_story(
   bigint, text, text, text, text, bigint, text, text, text, bigint, text, text,
-  text, text, text, text, text, text, text, text, text, bigint, text, text, text, text
+  text, text, text, text, text, text, text, text, text, text, text, bigint, text, text, text, text
 ) from public, anon;
 grant execute on function public.chowk_workspace_create_opinion_story(
   text, text, text, text, bigint, text, text, text, bigint, text, text, text, text,
@@ -346,7 +346,7 @@ grant execute on function public.chowk_workspace_create_opinion_story(
 ) to authenticated;
 grant execute on function public.chowk_workspace_update_opinion_story(
   bigint, text, text, text, text, bigint, text, text, text, bigint, text, text,
-  text, text, text, text, text, text, text, text, text, bigint, text, text, text, text
+  text, text, text, text, text, text, text, text, text, text, text, bigint, text, text, text, text
 ) to authenticated;
 
 create or replace function public.chowk_org_user_has_active_content_assignment(

@@ -869,6 +869,13 @@ function validateReporterDesignationRecord(record, isCreate) {
     }
     record.designation_code = record.designation_code.trim();
   }
+  if (isCreate || record.reporter_type_id !== undefined) {
+    const reporterTypeId = Number(record.reporter_type_id);
+    if (!Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1) {
+      return "Choose the reporter ID category linked to this designation.";
+    }
+    record.reporter_type_id = reporterTypeId;
+  }
   if (record.description !== undefined) {
     if (typeof record.description !== "string" || record.description.trim().length > 300) {
       return "Designation description must be 300 characters or fewer.";
@@ -2544,11 +2551,11 @@ async function adminRoute(request, response, requestUrl, session) {
     if (pathname === "/api/admin/reporter-review-options" && request.method === "GET") {
       const [reporterTypes, designations] = await Promise.all([
         supabaseRequest(
-          "/rest/v1/reporter_types?select=id,name,type_code,description,is_active&is_active=eq.true&order=name.asc&limit=500",
+          "/rest/v1/reporter_types?select=id,name,type_code,description,is_active&order=name.asc&limit=500",
           { token }
         ),
         supabaseRequest(
-          "/rest/v1/reporter_designations?select=id,name,designation_code,description,is_active&is_active=eq.true&order=name.asc&limit=500",
+          "/rest/v1/reporter_designations?select=id,name,designation_code,reporter_type_id,description,is_active&order=name.asc&limit=500",
           { token }
         )
       ]);
@@ -2560,11 +2567,18 @@ async function adminRoute(request, response, requestUrl, session) {
           return;
         }
       }
+      const reporterTypesById = new Map((reporterTypes.payload || []).map((reporterType) => [
+        String(reporterType.id),
+        reporterType
+      ]));
       sendJson(response, 200, {
         success: true,
         data: {
           reporter_types: reporterTypes.payload || [],
-          reporter_designations: designations.payload || []
+          reporter_designations: (designations.payload || []).map((designation) => ({
+            ...designation,
+            reporter_type: reporterTypesById.get(String(designation.reporter_type_id)) || null
+          }))
         }
       });
       return;
@@ -4597,9 +4611,9 @@ async function adminRoute(request, response, requestUrl, session) {
       },
       "reporter-designations": {
         table: "reporter_designations",
-        select: "id,name,designation_code,description,is_active,created_at",
+        select: "id,name,designation_code,reporter_type_id,description,is_active,created_at,reporter_type:reporter_types(id,name,type_code,is_active)",
         order: "name.asc",
-        fields: ["name", "designation_code", "description", "is_active"]
+        fields: ["name", "designation_code", "reporter_type_id", "description", "is_active"]
       },
       "reporter-applications": {
         table: "reporter_applications",
@@ -4683,7 +4697,7 @@ async function adminRoute(request, response, requestUrl, session) {
       const [states, rtos, designations, reporterJobAgreement, organizationProfile] = await Promise.all([
         supabaseRequest("/rest/v1/states?select=id,state_code,state_name,is_active&order=state_name.asc&limit=500", { token }),
         supabaseRequest("/rest/v1/rto_offices?select=id,state_id,rto_code,city_name,is_active&order=rto_code.asc&limit=1000", { token }),
-        supabaseRequest("/rest/v1/reporter_designations?select=id,name,designation_code,description,is_active&order=name.asc&limit=500", { token }),
+        supabaseRequest("/rest/v1/reporter_designations?select=id,name,designation_code,reporter_type_id,description,is_active,reporter_type:reporter_types(id,name,type_code,is_active)&order=name.asc&limit=500", { token }),
         supabaseRequest("/rest/v1/staff_role_agreement_versions?select=id,version,status,published_at&role=eq.reporter&status=eq.published&order=published_at.desc&limit=1", { token }),
         supabaseRequest("/rest/v1/reporter_organization_profile?select=id,legal_name,trade_name,entity_type,registered_address,registration_number,official_email,official_phone,website_url,is_verified,updated_at&limit=1", { token })
       ]);
@@ -5238,15 +5252,9 @@ async function adminRoute(request, response, requestUrl, session) {
         return;
       }
       const designationId = decision === "approved" ? Number(body.designation_id) : null;
-      const reporterTypeId = decision === "approved" ? Number(body.reporter_type_id) : null;
       if (decision === "approved"
           && (!Number.isSafeInteger(designationId) || designationId < 1)) {
         sendJson(response, 400, { error: "Choose a reporter designation before approving the application." });
-        return;
-      }
-      if (decision === "approved"
-          && (!Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1)) {
-        sendJson(response, 400, { error: "Assign a reporting category before approving the application." });
         return;
       }
       const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_review_reporter_application_scoped", {
@@ -5261,7 +5269,7 @@ async function adminRoute(request, response, requestUrl, session) {
           signature_accepted: body.signature_accepted === true,
           requested_fields: reviewRequests,
           target_designation: designationId,
-          target_type: reporterTypeId
+          target_type: null
         }
       });
       sendJson(response, result.response.status, result.response.ok

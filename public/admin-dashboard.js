@@ -296,11 +296,12 @@ const modules = {
   },
   "reporter-designations": {
     path: "admin/reporter-designations",
-    description: "Add and edit reporter positions and their unique two-digit reporter-ID codes. New IDs use state-RTO-code-number (for example, UP-80-01-0001). Existing IDs never change. Deactivate a designation to remove it from future choices while preserving history.",
+    description: "Add and edit reporter designations, their two-digit codes, and the reporter ID category each designation represents. Approval uses one designation choice to set both values.",
     createPath: "admin/reporter-designations",
     formFields: [
       { name: "name", label: "Reporter designation", type: "text", minLength: 2, maxLength: 80 },
       { name: "designation_code", label: "Designation code (exactly 2 digits)", type: "text", minLength: 2, maxLength: 2, pattern: "[0-9]{2}" },
+      { name: "reporter_type_id", label: "Reporter ID category", type: "select" },
       { name: "description", label: "Description", type: "textarea", required: false, maxLength: 300 },
       { name: "is_active", label: "Active", type: "checkbox" }
     ]
@@ -1817,7 +1818,7 @@ function renderReporterSetup(root, data) {
       key: "types",
       title: "Reporter designations",
       count: designations.length,
-      detail: `${designations.filter((designation) => designation.is_active).length} active · Two-digit designation codes are used in new state-RTO-code-number IDs.`
+      detail: `${designations.filter((designation) => designation.is_active).length} active · Each approval designation maps to one reporter ID category.`
     },
   ];
   if (!setupSections.some((item) => item.key === reporterSetupView)) reporterSetupView = "overview";
@@ -1938,8 +1939,10 @@ function renderReporterSetup(root, data) {
   const rows = designations.map((designation) => ({
     name: designation.name,
     designation_code: designation.designation_code,
+    reporter_id_category: designation.reporter_type?.name || "Unmapped",
     description: designation.description || "—",
     is_active: designation.is_active,
+    _reporter_type_id: designation.reporter_type_id,
     id: designation.id
   }));
   const tableHeader = makeElement("div", "admin-panel-heading reporter-setup-table-heading");
@@ -5808,7 +5811,10 @@ function addRowActions(container, row, section) {
   }
 
   if (section === "reporter-designations") {
-    rowButton(container, "Edit", () => openConfiguredRecordDialog(section, row));
+    rowButton(container, "Edit", () => openConfiguredRecordDialog(section, {
+      ...row,
+      reporter_type_id: row._reporter_type_id
+    }));
     rowButton(container, row.is_active ? "Deactivate" : "Activate", () =>
       void runAction(() => apiRequest(`admin/reporter-designations/${id}`, "PATCH", { is_active: !row.is_active }), refresh)
     );
@@ -5821,12 +5827,21 @@ async function openConfiguredRecordDialog(section, existing) {
   const isEditing = Boolean(existing);
   let articleTypeOptions = [];
   let categoryOptions = [];
+  let reporterOptions = null;
   let opinionOptions = null;
   if (["contributors", "content-assignments"].includes(section)) {
     try {
       opinionOptions = unwrapData(await apiRequest("admin/opinion-options")) || {};
     } catch (error) {
       showAdminMessage("Opinion options unavailable", error.message);
+      return;
+    }
+  }
+  if (section === "reporter-designations") {
+    try {
+      reporterOptions = unwrapData(await apiRequest("admin/reporter-review-options")) || {};
+    } catch (error) {
+      showAdminMessage("Reporter ID categories unavailable", error.message);
       return;
     }
   }
@@ -5988,6 +6003,24 @@ async function openConfiguredRecordDialog(section, existing) {
             select.required = form.elements.location_type.value !== "state";
             populateLocationParents(select, form.elements.location_type.value, select.value, existing?.id);
           });
+          label.append(select);
+          form.append(label);
+          return;
+        }
+        if (section === "reporter-designations" && field.name === "reporter_type_id") {
+          const label = makeElement("label", "admin-form-field");
+          label.append(makeElement("span", "", field.label));
+          const select = document.createElement("select");
+          select.name = field.name;
+          select.required = true;
+          select.append(new Option("Choose reporter ID category", ""));
+          (reporterOptions?.reporter_types || [])
+            .filter((type) => type.is_active || String(type.id) === String(value || ""))
+            .forEach((type) => {
+              const option = new Option(`${type.name} · Code ${type.type_code}`, String(type.id));
+              option.selected = String(type.id) === String(value || "");
+              select.append(option);
+            });
           label.append(select);
           form.append(label);
           return;
@@ -6311,14 +6344,15 @@ async function openReporterReviewDialog(application, refresh) {
     ]);
     const privateData = result.data || {};
     const options = unwrapData(optionsResult) || {};
-    const reporterTypes = (options.reporter_types || []).filter((item) => item.is_active);
-    const designations = (options.reporter_designations || []).filter((item) => item.is_active);
+    const designations = (options.reporter_designations || []).filter((item) =>
+      item.is_active && item.reporter_type?.is_active
+    );
     const details = privateData.details || {};
     const documents = Array.isArray(privateData.documents) ? privateData.documents : [];
     const requestControls = [];
     openFormDialog(
       "Review reporter application",
-      "Review the applicant's details and documents together. If no changes are needed, assign a reporting category and designation when approving. Choose Request more information only when you select at least one field and explain the required update.",
+      "Review the applicant's details and documents together. If no changes are needed, choose one reporter designation; its linked reporter ID category is assigned automatically. Choose Request more information only when you select at least one field and explain the required update.",
       (form) => {
         const decisionLabel = makeElement("label", "admin-form-field");
         decisionLabel.append(makeElement("span", "", "Decision"));
@@ -6328,25 +6362,11 @@ async function openReporterReviewDialog(application, refresh) {
         decision.append(new Option("Choose a decision", ""));
         decision.append(new Option("Request more information (select fields below)", "needs_information"));
         const approveOption = new Option("Approve", "approve");
-        approveOption.disabled = reporterTypes.length === 0 || designations.length === 0;
+        approveOption.disabled = designations.length === 0;
         decision.append(approveOption, new Option("Reject", "reject"));
         decisionLabel.append(decision);
         form.append(decisionLabel);
         addField(form, "Review note", "note", "text", "", { required: false, maxLength: 1000 });
-        const categoryField = makeElement("div", "admin-application-designation-field");
-        const categorySelect = appendReporterSelect(
-          categoryField,
-          "reporter_type_id",
-          "Reporting category",
-          reporterTypes,
-          (item) => `${item.name} · Code ${item.type_code}${item.description ? ` · ${item.description}` : ""}`
-        );
-        const currentCategoryId = String(
-          application.reporter_type_id || application.reporter_type?.id || ""
-        );
-        if (reporterTypes.some((item) => String(item.id) === currentCategoryId)) {
-          categorySelect.value = currentCategoryId;
-        }
         const designationField = makeElement("div", "admin-application-designation-field");
         const designationSelect = appendReporterSelect(
           designationField,
@@ -6361,15 +6381,14 @@ async function openReporterReviewDialog(application, refresh) {
         if (designations.some((item) => String(item.id) === currentDesignationId)) {
           designationSelect.value = currentDesignationId;
         }
-        categoryField.hidden = true;
         designationField.hidden = true;
-        form.append(categoryField, designationField);
+        form.append(designationField);
         form.append(makeElement(
           "p",
           "admin-dialog-help",
-          reporterTypes.length && designations.length
-            ? "Both are required for approval. The reporting category controls the reporter ID category; the designation is the reporter's position shown in the service agreement."
-            : "Add at least one active reporting category and one active reporter designation before approving an application."
+          designations.length
+            ? "Choose one reporter designation. Its linked reporter ID category is assigned automatically."
+            : "Map an active reporter designation to an active reporter ID category in Reporter setup before approving applications."
         ));
 
         const reviewerName = sessionIdentity?.full_name || sessionIdentity?.name || "Reviewer profile name missing";
@@ -6388,7 +6407,6 @@ async function openReporterReviewDialog(application, refresh) {
           ["Application", `#${application.id} · ${application.status}`],
           ["Applicant", user.full_name || "—"],
           ["Email / account phone", [user.email, user.phone].filter(Boolean).join(" · ") || "—"],
-          ["Current reporting category", application.reporter_type?.name || "Not assigned"],
           ["Applicant confirms details", application.applicant_details_confirmed ? "Yes" : "Not recorded"]
         ].forEach(([label, value]) => {
           reviewDetails.append(makeElement("strong", "", label), makeElement("span", "", value));
@@ -6484,8 +6502,6 @@ async function openReporterReviewDialog(application, refresh) {
         const updateRequirements = () => {
           const approval = decision.value === "approve";
           const requestEnabled = decision.value === "needs_information";
-          categoryField.hidden = !approval;
-          categorySelect.required = approval;
           designationField.hidden = !approval;
           designationSelect.required = approval;
           form.elements.note.required = !approval;

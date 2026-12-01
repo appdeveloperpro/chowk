@@ -9,12 +9,17 @@ const migration = fs.readFileSync(
 );
 const server = fs.readFileSync(path.join(__dirname, "../src/server.js"), "utf8");
 const reporterUi = fs.readFileSync(path.join(__dirname, "../public/reporter.js"), "utf8");
+const adminDashboard = fs.readFileSync(path.join(__dirname, "../public/admin-dashboard.js"), "utf8");
 const categoryMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0088_admin_assign_reporter_category.sql"),
   "utf8"
 );
 const ambiguityMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0095_fix_reporter_review_item_ambiguity.sql"),
+  "utf8"
+);
+const designationMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0096_unify_reporter_category_and_designation.sql"),
   "utf8"
 );
 
@@ -42,4 +47,17 @@ test("review request de-duplication avoids the PL/pgSQL item variable ambiguity"
   assert.match(ambiguityMigration, /as request_value\(value\)/);
   assert.match(ambiguityMigration, /group by request_value\.value ->> 'field'/);
   assert.match(ambiguityMigration, /Could not find the ambiguous review-request validation/);
+});
+
+test("one reviewer designation selects its linked reporter ID category", () => {
+  const reviewStart = adminDashboard.indexOf("async function openReporterReviewDialog");
+  const reviewEnd = adminDashboard.indexOf("\nfunction addReviewRequestControl", reviewStart);
+  const reviewDialog = adminDashboard.slice(reviewStart, reviewEnd);
+
+  assert.match(designationMigration, /add column if not exists reporter_type_id bigint/);
+  assert.match(designationMigration, /set reporter_type_id = reporter_type\.id/);
+  assert.match(designationMigration, /set reporter_type_id = mapped_reporter_type/);
+  assert.match(reviewDialog, /"Reporter designation"/);
+  assert.doesNotMatch(reviewDialog, /"Reporting category"|reporter_type_id/);
+  assert.match(server, /target_type: null/);
 });

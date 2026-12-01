@@ -664,7 +664,7 @@ function renderTerritoryDashboard(data) {
     row.append(
       identity,
       makeElement("span", "workspace-territory-meta", [
-        reporter.reporter_type,
+        reporter.reporter_position,
         reporter.location_name
       ].filter(Boolean).join(" · "))
     );

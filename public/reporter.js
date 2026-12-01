@@ -1769,7 +1769,13 @@ function renderCredentials() {
       dataItem("Valid from", formatDate(credential.valid_from)),
       dataItem("Valid until", formatDate(credential.valid_until)),
       dataItem("Reporter ID", reporterData.reporter?.reporter_code || credential.reporter_code),
-      dataItem("Designation", credential.scope?.designation),
+      dataItem(
+        "Reporter position",
+        credential.scope?.reporter_position
+          || credential.scope?.reporter_type
+          || credential.scope?.reporter_designation
+          || credential.scope?.designation
+      ),
       dataItem("Scope", [
         credential.scope?.state_name,
         credential.scope?.rto_code,

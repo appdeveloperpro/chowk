@@ -30,6 +30,10 @@ const typeOnlyMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0099_use_reporter_type_as_classification.sql"),
   "utf8"
 );
+const positionMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0100_rename_reporter_types_to_positions.sql"),
+  "utf8"
+);
 const reporterAgreement = require("../src/reporter-agreement");
 const reporterAgreementTemplate = fs.readFileSync(
   path.join(__dirname, "../src/reporter-agreement-template.txt"),
@@ -39,7 +43,7 @@ const reporterRoleGuardMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0097_guard_reporter_role_activation.sql"),
   "utf8"
 );
-test("reporter categories are assigned by reviewers and new submissions cannot overwrite applications", () => {
+test("reporter positions are assigned by reviewers and submissions cannot overwrite applications", () => {
   assert.match(migration, /if target_type is not null then/);
   assert.match(migration, /reporter_type_id,\s*applicant_details_confirmed/);
   assert.match(migration, /target_rto,\s*null,\s*true,/);
@@ -70,31 +74,36 @@ test("review request de-duplication avoids the PL/pgSQL item variable ambiguity"
   assert.match(ambiguityMigration, /Only an application awaiting review can be reviewed/);
 });
 
-test("review and display use reporter type as the only classification", () => {
+test("review and display use reporter position as the only classification", () => {
   const reviewStart = adminDashboard.indexOf("async function openReporterReviewDialog");
   const reviewEnd = adminDashboard.indexOf(
-    "\nasync function openApprovedReporterTypeDialog",
+    "\nasync function openApprovedReporterPositionDialog",
     reviewStart
   );
   const reviewDialog = adminDashboard.slice(reviewStart, reviewEnd);
 
   assert.match(designationMigration, /add column if not exists reporter_type_id bigint/);
-  assert.match(reviewDialog, /"Reporter type"/);
-  assert.match(reviewDialog, /reporter_type_id/);
-  assert.match(server, /target_reporter_type: reporterTypeId/);
-  assert.match(adminDashboard, /reporter_type: application\.reporter_type\?\.name/);
+  assert.match(reviewDialog, /"Reporter position"/);
+  assert.match(reviewDialog, /reporter_position_id/);
+  assert.match(server, /target_reporter_position: reporterPositionId/);
+  assert.match(adminDashboard, /reporter_position: application\.reporter_position\?\.name/);
   assert.doesNotMatch(adminDashboard, /reporter_designation_id|reporter_designation:/);
-  assert.match(adminDashboard, /"reporter_type", "status"/);
+  assert.match(adminDashboard, /"reporter_positions", "Reporter positions"/);
   assert.match(typeOnlyMigration, /drop column if exists reporter_designation_id/);
   assert.match(typeOnlyMigration, /drop table if exists public\.reporter_designations/);
   assert.match(typeOnlyMigration, /reporter_code_counters/);
   assert.match(typeOnlyMigration, /type_code is distinct from old\.type_code/);
+  assert.match(positionMigration, /alter table public\.reporter_types rename to reporter_positions/);
+  assert.match(positionMigration, /rename column reporter_type_id to reporter_position_id/);
+  assert.match(positionMigration, /rename column type_code to position_code/);
+  assert.match(positionMigration, /reporter_position_code_counters/);
+  assert.doesNotMatch(positionMigration, /set scope_snapshot\s*=/i);
 });
 
-test("approved reporter type is editable only before post-approval agreements or credentials", () => {
-  assert.match(adminDashboard, /row\.status === "approved"[\s\S]*?Edit reporter type/);
-  assert.match(adminDashboard, /Changing it generates a new Reporter ID/);
-  assert.match(server, /chowk_admin_update_approved_reporter_type/);
+test("approved reporter position is editable only before post-approval agreements or credentials", () => {
+  assert.match(adminDashboard, /row\.status === "approved"[\s\S]*?Edit reporter position/);
+  assert.match(adminDashboard, /Changing the reporter position generates a new Reporter ID/);
+  assert.match(server, /chowk_admin_update_approved_reporter_position/);
   assert.match(typeOnlyMigration, /application_row\.status <> 'approved'/);
   assert.match(typeOnlyMigration, /application_row\.service_agreement_issue_id is not null/);
   assert.match(typeOnlyMigration, /staff_role_agreement_acceptances acceptance/);
@@ -109,20 +118,27 @@ test("approved reporter type is editable only before post-approval agreements or
   assert.doesNotMatch(typeOnlyMigration, /application_row\.agreement_accepted_at is not null/);
   assert.doesNotMatch(typeOnlyMigration, /application_row\.company_signed_at is not null/);
   assert.match(typeOnlyMigration, /Reporter type is locked after a service agreement or credential is issued/);
+  assert.match(positionMigration, /Reporter position is locked after a service agreement or credential is issued/);
+  assert.match(positionMigration, /application_row\.reporter_position_id is distinct from reporter_position\.id/);
+  assert.match(positionMigration, /set reporter_code = new_code/);
 });
 
-test("new reporter agreement templates use type while old designation tokens remain readable", () => {
-  assert.match(typeOnlyMigration, /position\('\{\{reporter\.type\}\}'/);
-  assert.match(typeOnlyMigration, /reporter\\\.\(city\|coverage_area\|designation\|district/);
-  assert.match(typeOnlyMigration, /reporter\\\.\(city\|coverage_area\|designation\|district[^)]*\|type/);
-  assert.match(reporterAgreementTemplate, /Reporter type: \{\{reporter\.type\}\}/);
-  assert.ok(reporterAgreement.reporterAgreementTemplateFields.includes("{{reporter.type}}"));
+test("new reporter agreement templates use position while old tokens remain readable", () => {
+  assert.match(positionMigration, /position\('\{\{reporter\.position\}\}'/);
+  assert.match(positionMigration, /if position\('\{\{reporter\.position\}\}' in agreement_row\.template_content\) = 0 then/);
+  assert.match(positionMigration, /reporter\\\.\(city\|coverage_area\|designation\|district/);
+  assert.match(positionMigration, /reporter\\\.\(city\|coverage_area\|designation\|district[^)]*\|position\|type/);
+  assert.match(reporterAgreementTemplate, /Reporter position: \{\{reporter\.position\}\}/);
+  assert.ok(reporterAgreement.reporterAgreementTemplateFields.includes("{{reporter.position}}"));
+  assert.ok(!reporterAgreement.reporterAgreementTemplateFields.includes("{{reporter.type}}"));
   assert.ok(!reporterAgreement.reporterAgreementTemplateFields.includes("{{reporter.designation}}"));
-  assert.ok(reporterAgreement.reporterServiceAgreementTemplateFields.includes("{{reporter.type}}"));
+  assert.ok(reporterAgreement.reporterServiceAgreementTemplateFields.includes("{{reporter.position}}"));
+  assert.ok(!reporterAgreement.reporterServiceAgreementTemplateFields.includes("{{reporter.type}}"));
   assert.ok(!reporterAgreement.reporterServiceAgreementTemplateFields.includes("{{reporter.designation}}"));
   assert.deepEqual(reporterAgreement.unknownServiceTemplateTokens(
     "{{reporter.designation}} {{reporter.type}}"
   ), []);
+  assert.match(server, /"reporter\.position": "Assigned after application review"/);
 });
 
 test("reporter access stays subscriber-only until onboarding agreements and authority are complete", () => {

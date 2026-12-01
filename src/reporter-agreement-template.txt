@@ -272,7 +272,7 @@ costs are borne by {{company.trade_name}}.
 Schedule A - Reporter and engagement details
 Reporter ID: {{reporter.reporter_code}}
 Reporter name: {{reporter.full_name}}
-Reporter type: {{reporter.type}}
+Reporter position: {{reporter.position}}
 Parent's name: {{reporter.father_first_name}} {{reporter.father_last_name}}
 Permanent address: {{reporter.permanent_address}}
 Contact: {{reporter.phone}} · {{reporter.email}}

@@ -18,6 +18,7 @@ const tokenValues = new Set([
   "reporter.state",
   "reporter.designation",
   "reporter.type",
+  "reporter.position",
   "reporter.father_first_name",
   "reporter.father_last_name",
   "reporter.permanent_address",
@@ -48,10 +49,13 @@ const serviceTokenValues = new Set([
   "reporter.permanent_address_state",
   "reporter.permanent_address_postal_code",
   "reporter.date_of_birth",
-  "reporter.mobile_number",
+  "reporter.mobile_number"
+]);
+const legacyServiceTokenValues = new Set([
+  ...serviceTokenValues,
+  "reporter.designation",
   "reporter.type"
 ]);
-const legacyServiceTokenValues = new Set([...serviceTokenValues, "reporter.designation"]);
 const reporterServiceAgreementLegalTerms = [
   { column: "agreement_record_retention_period", token: "agreement.record_retention_period", label: "Records retention period" },
   { column: "agreement_record_production_deadline", token: "agreement.record_production_deadline", label: "Records production deadline" },
@@ -217,7 +221,7 @@ module.exports = {
   defaultReporterAgreementTemplate,
   normalizeReporterServiceAgreementTemplate,
   reporterAgreementTemplateFields: [...tokenValues]
-    .filter((token) => token !== "reporter.designation")
+    .filter((token) => token !== "reporter.designation" && token !== "reporter.type")
     .map((token) => `{{${token}}}`),
   reporterServiceAgreementTemplateFields: [...serviceTokenValues].map((token) => `{{${token}}}`),
   reporterServiceAgreementRenderTokens: serviceRenderTokenValues,

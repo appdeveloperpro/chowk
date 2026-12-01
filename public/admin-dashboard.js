@@ -55,7 +55,7 @@ const configurationSections = [
   {
     key: "reporter-configuration",
     label: "Reporter setup",
-    description: "Manage reporter organization details, state codes, and designations. Reporter job agreements are managed under Agreements; District RTO codes are managed in Locations.",
+    description: "Manage reporter types, organization details, and state codes. Reporter job agreements are managed under Agreements; District RTO codes are managed in Locations.",
     permission: "reporters.manage",
     navSection: "reporter-configuration",
     group: "REPORTING"
@@ -294,14 +294,13 @@ const modules = {
       { name: "is_active", label: "Active", type: "checkbox" }
     ]
   },
-  "reporter-designations": {
-    path: "admin/reporter-designations",
-    description: "Add and edit reporter designations, their two-digit codes, and the reporter ID category each designation represents. Approval uses one designation choice to set both values.",
-    createPath: "admin/reporter-designations",
+  "reporter-types": {
+    path: "admin/reporter-types",
+    description: "Manage reporter classifications. The immutable two-digit type code is part of every Reporter ID.",
+    createPath: "admin/reporter-types",
     formFields: [
-      { name: "name", label: "Reporter designation", type: "text", minLength: 2, maxLength: 80 },
-      { name: "designation_code", label: "Designation code (exactly 2 digits)", type: "text", minLength: 2, maxLength: 2, pattern: "[0-9]{2}" },
-      { name: "reporter_type_id", label: "Reporter type", type: "select" },
+      { name: "name", label: "Reporter type", type: "text", minLength: 2, maxLength: 80 },
+      { name: "type_code", label: "Reporter ID type code (exactly 2 digits; cannot be changed later)", type: "text", minLength: 2, maxLength: 2, pattern: "[0-9]{2}" },
       { name: "description", label: "Description", type: "textarea", required: false, maxLength: 300 },
       { name: "is_active", label: "Active", type: "checkbox" }
     ]
@@ -1115,7 +1114,7 @@ function renderModule(section, results) {
     return;
   }
   if (section.startsWith("reporter-")
-      && section !== "reporter-designations") {
+      && section !== "reporter-types") {
     renderReporterAdminSection(section, root, results[0].data);
     content.replaceChildren(root);
     return;
@@ -1298,7 +1297,6 @@ function renderReporterAdminSection(section, root, data) {
       ].filter(Boolean).join(" · ") || "—",
       reporter_type: application.reporter_type?.name
         || (application.status === "pending" ? "Pending admin assignment" : "Not assigned"),
-      reporter_designation: application.reporter_designation?.name || "Not assigned",
       details_confirmed: application.applicant_details_confirmed ? "Confirmed" : "Not recorded"
     }));
     reporterPanel(root, "Reporter applications", rows, section);
@@ -1314,7 +1312,7 @@ function renderReporterAdminSection(section, root, data) {
       const formatAssignment = (assignment) => [
         `${assignment.rto?.state?.state_code || ""}${assignment.rto?.rto_code || ""}`,
         coverageArea,
-        assignment.reporter_designation?.name || "Designation not assigned"
+        assignment.reporter_type?.name || "Reporter type not assigned"
       ].filter(Boolean).join(" · ");
       return {
         full_name: reporter.user?.full_name || "—",
@@ -1328,7 +1326,6 @@ function renderReporterAdminSection(section, root, data) {
         ).join(" | ") || "No assignment history",
         role: reporter.user?.role || "—",
         assignments: assignments.length,
-        _current_designation_id: current?.reporter_designation_id || "",
         user_id: reporter.user_id
       };
     });
@@ -1385,7 +1382,7 @@ function renderReporterAdminSection(section, root, data) {
         status: status.replaceAll("_", " "),
         _stored_status: credential.status,
         scope: [
-          credential.scope_snapshot?.designation,
+          credential.scope_snapshot?.reporter_type,
           credential.scope_snapshot?.state_name,
           credential.scope_snapshot?.rto_code,
           credential.scope_snapshot?.city_name
@@ -1814,15 +1811,15 @@ function openEndLeadershipAppointmentDialog(assignmentId, isScheduled) {
 function renderReporterSetup(root, data) {
   root.querySelectorAll(".reporter-setup-overview, .reporter-setup-detail")
     .forEach((view) => view.remove());
-  const designations = data.reporter_designations || [];
+  const reporterTypes = data.reporter_types || [];
   const reporterJobAgreement = data.reporter_job_agreement;
   const organizationProfile = data.organization_profile;
   const setupSections = [
     {
       key: "types",
-      title: "Reporter designations",
-      count: designations.length,
-      detail: `${designations.filter((designation) => designation.is_active).length} active · Each approval designation maps to one reporter ID category.`
+      title: "Reporter types",
+      count: reporterTypes.length,
+      detail: `${reporterTypes.filter((reporterType) => reporterType.is_active).length} active · The selected type is the sole reporter classification and its code is used in Reporter IDs.`
     },
   ];
   if (!setupSections.some((item) => item.key === reporterSetupView)) reporterSetupView = "overview";
@@ -1935,19 +1932,17 @@ function renderReporterSetup(root, data) {
   });
   actions.append(back);
   if (reporterSetupView === "types") {
-    rowButton(actions, "Add designation", () => openConfiguredRecordDialog("reporter-designations", null), "admin-primary-button reporter-setup-add");
+    rowButton(actions, "Add reporter type", () => openConfiguredRecordDialog("reporter-types", null), "admin-primary-button reporter-setup-add");
   }
   header.append(actions);
 
-  const tableSection = "reporter-designations";
-  const rows = designations.map((designation) => ({
-    name: designation.name,
-    designation_code: designation.designation_code,
-    reporter_type: designation.reporter_type?.name || "Unmapped",
-    description: designation.description || "—",
-    is_active: designation.is_active,
-    _reporter_type_id: designation.reporter_type_id,
-    id: designation.id
+  const tableSection = "reporter-types";
+  const rows = reporterTypes.map((reporterType) => ({
+    name: reporterType.name,
+    type_code: reporterType.type_code,
+    description: reporterType.description || "—",
+    is_active: reporterType.is_active,
+    id: reporterType.id
   }));
   const tableHeader = makeElement("div", "admin-panel-heading reporter-setup-table-heading");
   tableHeader.append(
@@ -1956,52 +1951,6 @@ function renderReporterSetup(root, data) {
   );
   section.append(header, tableHeader, buildTable(rows, tableSection));
   root.append(overview, section);
-}
-
-async function openReporterDesignationDialog(reporter, refresh) {
-  let options;
-  try {
-    options = unwrapData(await apiRequest("admin/reporter-options")) || {};
-  } catch (error) {
-    void showAdminMessage("Reporter designations could not be loaded", error.message);
-    return;
-  }
-  const designations = (options.reporter_designations || [])
-    .filter((designation) => designation.is_active);
-  if (!designations.length) {
-    void showAdminMessage("No active designations", "Add an active reporter designation before changing this reporter's position.");
-    return;
-  }
-
-  openFormDialog(
-    "Change reporter designation",
-    "This updates the reporter's current position. If it changes, a new dated assignment-history record is created. Existing signed staff-agreement history remains unchanged.",
-    (form) => {
-      form.append(makeElement(
-        "p",
-        "admin-dialog-help",
-        `${reporter.full_name || reporter.email} · Reporter ID ${reporter.reporter_code}`
-      ));
-      const select = appendReporterSelect(
-        form,
-        "designation_id",
-        "Reporter designation",
-        designations,
-        (designation) => `${designation.name} · Code ${designation.designation_code}`
-      );
-      const currentId = String(reporter._current_designation_id || "");
-      if (designations.some((designation) => String(designation.id) === currentId)) {
-        select.value = currentId;
-      }
-    },
-    async (values) => {
-      await apiRequest(`admin/reporter-directory/${reporter.user_id}/designation`, "POST", {
-        designation_id: Number(values.get("designation_id"))
-      });
-      await refresh();
-    },
-    "Update designation"
-  );
 }
 
 function openCoverageDialog(data) {
@@ -2361,7 +2310,7 @@ function renderAuditHistory(root, result) {
     ["articles", "Stories"],
     ["categories", "Categories"],
     ["locations", "Locations"],
-    ["reporter_designations", "Reporter designations"],
+    ["reporter_types", "Reporter types"],
     ["reporter_applications", "Reporter applications"],
     ["live_streams", "Live streams"],
     ["article_reports", "Story reports"],
@@ -5278,7 +5227,7 @@ function buildTable(rows, section) {
     : section === "users" || section === "accounts"
     ? ["full_name", "email", "phone", "role", "requested_role", "staff_status", "created_at"]
     : section === "reporter-applications"
-      ? ["applicant_name", "email", "state_name", "reporting_area", "reporter_type", "reporter_designation", "status"]
+      ? ["applicant_name", "email", "state_name", "reporting_area", "reporter_type", "status"]
       : section === "reporter-credentials"
         ? ["name", "role", "type", "reference", "status", "scope", "valid_until"]
         : section === "reporter-directory"
@@ -5602,9 +5551,6 @@ function addRowActions(container, row, section) {
   }
 
   if (section === "reporter-directory") {
-    rowButton(container, "Change designation", () => {
-      void openReporterDesignationDialog(row, refresh);
-    });
     rowButton(container, "Update assignment", () => {
       void openReporterAssignmentDialog(row, refresh);
     });
@@ -5773,8 +5719,8 @@ function addRowActions(container, row, section) {
     }
     if (row.status === "approved"
         && ["admin", "super_admin"].includes(sessionIdentity?.role)) {
-      rowButton(container, "Edit type & designation", () =>
-        openApprovedReporterClassificationDialog(row, refresh)
+      rowButton(container, "Edit reporter type", () =>
+        openApprovedReporterTypeDialog(row, refresh)
       );
     }
     if (["admin", "super_admin"].includes(sessionIdentity?.role)
@@ -5820,13 +5766,10 @@ function addRowActions(container, row, section) {
     return;
   }
 
-  if (section === "reporter-designations") {
-    rowButton(container, "Edit", () => openConfiguredRecordDialog(section, {
-      ...row,
-      reporter_type_id: row._reporter_type_id
-    }));
+  if (section === "reporter-types") {
+    rowButton(container, "Edit", () => openConfiguredRecordDialog(section, row));
     rowButton(container, row.is_active ? "Deactivate" : "Activate", () =>
-      void runAction(() => apiRequest(`admin/reporter-designations/${id}`, "PATCH", { is_active: !row.is_active }), refresh)
+      void runAction(() => apiRequest(`admin/reporter-types/${id}`, "PATCH", { is_active: !row.is_active }), refresh)
     );
   }
 }
@@ -5837,21 +5780,12 @@ async function openConfiguredRecordDialog(section, existing) {
   const isEditing = Boolean(existing);
   let articleTypeOptions = [];
   let categoryOptions = [];
-  let reporterOptions = null;
   let opinionOptions = null;
   if (["contributors", "content-assignments"].includes(section)) {
     try {
       opinionOptions = unwrapData(await apiRequest("admin/opinion-options")) || {};
     } catch (error) {
       showAdminMessage("Opinion options unavailable", error.message);
-      return;
-    }
-  }
-  if (section === "reporter-designations") {
-    try {
-      reporterOptions = unwrapData(await apiRequest("admin/reporter-review-options")) || {};
-    } catch (error) {
-      showAdminMessage("Reporter ID categories unavailable", error.message);
       return;
     }
   }
@@ -5875,10 +5809,11 @@ async function openConfiguredRecordDialog(section, existing) {
     }
   }
   openFormDialog(
-    `${isEditing ? "Edit" : "Add"} ${singular(sectionLabels[section])}`,
+    `${isEditing ? "Edit" : "Add"} ${singular(sectionLabels[section] || section.replaceAll("-", " "))}`,
     config.description,
     (form) => {
       config.formFields.forEach((field) => {
+        if (section === "reporter-types" && isEditing && field.name === "type_code") return;
         const value = existing?.[field.name];
         if (section === "contributors" && field.name === "profile_id") {
           const label = makeElement("label", "admin-form-field");
@@ -6017,24 +5952,6 @@ async function openConfiguredRecordDialog(section, existing) {
           form.append(label);
           return;
         }
-        if (section === "reporter-designations" && field.name === "reporter_type_id") {
-          const label = makeElement("label", "admin-form-field");
-          label.append(makeElement("span", "", field.label));
-          const select = document.createElement("select");
-          select.name = field.name;
-          select.required = true;
-          select.append(new Option("Choose reporter ID category", ""));
-          (reporterOptions?.reporter_types || [])
-            .filter((type) => type.is_active || String(type.id) === String(value || ""))
-            .forEach((type) => {
-              const option = new Option(`${type.name} · Code ${type.type_code}`, String(type.id));
-              option.selected = String(type.id) === String(value || "");
-              select.append(option);
-            });
-          label.append(select);
-          form.append(label);
-          return;
-        }
         if (field.type === "icon-picker") {
           const label = makeElement("div", "admin-form-field admin-category-icon-field");
           label.append(makeElement("span", "", field.label));
@@ -6157,7 +6074,7 @@ async function openConfiguredRecordDialog(section, existing) {
     },
     async (formData) => {
       const payload = Object.fromEntries(formData.entries());
-      if (section === "reporter-designations") {
+      if (section === "reporter-types") {
         payload.is_active = form.elements.is_active.checked;
       }
       if (section === "article-types") {
@@ -6214,7 +6131,7 @@ async function openConfiguredRecordDialog(section, existing) {
       await apiRequest(path, isEditing ? "PATCH" : "POST", payload);
       await loadSection(section);
     },
-    isEditing ? "Save changes" : `Create ${singular(sectionLabels[section])}`
+    isEditing ? "Save changes" : `Create ${singular(sectionLabels[section] || section.replaceAll("-", " "))}`
   );
 }
 
@@ -6354,15 +6271,13 @@ async function openReporterReviewDialog(application, refresh) {
     ]);
     const privateData = result.data || {};
     const options = unwrapData(optionsResult) || {};
-    const designations = (options.reporter_designations || []).filter((item) =>
-      item.is_active && item.reporter_type?.is_active
-    );
+    const reporterTypes = (options.reporter_types || []).filter((item) => item.is_active);
     const details = privateData.details || {};
     const documents = Array.isArray(privateData.documents) ? privateData.documents : [];
     const requestControls = [];
     openFormDialog(
       "Review reporter application",
-      "Review the applicant's details and documents together. If no changes are needed, choose one reporter type and designation combination; the reporter type is assigned automatically. Choose Request more information only when you select at least one field and explain the required update.",
+      "Review the applicant's details and documents together. On approval, select one reporter type; it is the sole classification and its type code is used to generate the Reporter ID. Choose Request more information only when you select at least one field and explain the required update.",
       (form) => {
         const decisionLabel = makeElement("label", "admin-form-field");
         decisionLabel.append(makeElement("span", "", "Decision"));
@@ -6372,33 +6287,33 @@ async function openReporterReviewDialog(application, refresh) {
         decision.append(new Option("Choose a decision", ""));
         decision.append(new Option("Request more information (select fields below)", "needs_information"));
         const approveOption = new Option("Approve", "approve");
-        approveOption.disabled = designations.length === 0;
+        approveOption.disabled = reporterTypes.length === 0;
         decision.append(approveOption, new Option("Reject", "reject"));
         decisionLabel.append(decision);
         form.append(decisionLabel);
         addField(form, "Review note", "note", "text", "", { required: false, maxLength: 1000 });
-        const designationField = makeElement("div", "admin-application-designation-field");
-        const designationSelect = appendReporterSelect(
-          designationField,
-          "designation_id",
+        const reporterTypeField = makeElement("div", "admin-application-type-field");
+        const reporterTypeSelect = appendReporterSelect(
+          reporterTypeField,
+          "reporter_type_id",
           "Reporter type",
-          designations,
-          (item) => `${item.reporter_type?.name || "Reporter type unavailable"} · ${item.name} (designation ${item.designation_code})`
+          reporterTypes,
+          (item) => `${item.name} · ID code ${item.type_code}`
         );
-        const currentDesignationId = String(
-          application.reporter_designation_id || application.reporter_designation?.id || ""
+        const currentReporterTypeId = String(
+          application.reporter_type_id || application.reporter_type?.id || ""
         );
-        if (designations.some((item) => String(item.id) === currentDesignationId)) {
-          designationSelect.value = currentDesignationId;
+        if (reporterTypes.some((item) => String(item.id) === currentReporterTypeId)) {
+          reporterTypeSelect.value = currentReporterTypeId;
         }
-        designationField.hidden = true;
-        form.append(designationField);
+        reporterTypeField.hidden = true;
+        form.append(reporterTypeField);
         form.append(makeElement(
           "p",
           "admin-dialog-help",
-          designations.length
-            ? "Choose one reporter type and designation combination. The reporter type determines the reporter ID category; the designation records the reporter's position."
-            : "Map an active reporter designation to an active reporter ID category in Reporter setup before approving applications."
+          reporterTypes.length
+            ? "Only one reporter type is selected. Its type code determines the Reporter ID category."
+            : "Add an active reporter type in Reporter setup before approving applications."
         ));
 
         const reviewerName = sessionIdentity?.full_name || sessionIdentity?.name || "Reviewer profile name missing";
@@ -6512,8 +6427,8 @@ async function openReporterReviewDialog(application, refresh) {
         const updateRequirements = () => {
           const approval = decision.value === "approve";
           const requestEnabled = decision.value === "needs_information";
-          designationField.hidden = !approval;
-          designationSelect.required = approval;
+          reporterTypeField.hidden = !approval;
+          reporterTypeSelect.required = approval;
           form.elements.note.required = !approval;
           signature.required = approval;
           form.elements.note.placeholder = requestEnabled
@@ -6556,23 +6471,17 @@ async function openReporterReviewDialog(application, refresh) {
   }
 }
 
-async function openApprovedReporterClassificationDialog(application, refresh) {
+async function openApprovedReporterTypeDialog(application, refresh) {
   try {
     const options = unwrapData(await apiRequest("admin/reporter-review-options")) || {};
     const reporterTypes = (options.reporter_types || []).filter((item) => item.is_active);
-    const designations = (options.reporter_designations || []).filter((item) =>
-      item.is_active && item.reporter_type?.is_active
-    );
     const currentTypeId = String(
       application.reporter_type_id || application.reporter_type?.id || ""
     );
-    const currentDesignationId = String(
-      application.reporter_designation_id || application.reporter_designation?.id || ""
-    );
 
     openFormDialog(
-      "Edit reporter type and designation",
-      "This is available only before any agreement or credential is issued. Choose a reporter type and one of its mapped designations. Changing the reporter type generates a new Reporter ID; the previous assignment remains in history.",
+      "Edit reporter type",
+      "This is available only before any agreement or credential is issued. Reporter type is the sole classification. Changing it generates a new Reporter ID and retains the previous assignment in history.",
       (form) => {
         const typeSelect = appendReporterSelect(
           form,
@@ -6584,53 +6493,16 @@ async function openApprovedReporterClassificationDialog(application, refresh) {
         if (reporterTypes.some((item) => String(item.id) === currentTypeId)) {
           typeSelect.value = currentTypeId;
         }
-
-        const designationSelect = appendReporterSelect(
-          form,
-          "reporter_designation_id",
-          "Reporter designation",
-          [],
-          (item) => `${item.name} · ${item.designation_code}`
-        );
-        const populateDesignations = (selectedId = "") => {
-          designationSelect.replaceChildren();
-          const placeholder = new Option("Choose a designation", "");
-          placeholder.disabled = true;
-          placeholder.selected = true;
-          designationSelect.append(placeholder);
-          designations
-            .filter((item) => String(item.reporter_type_id) === typeSelect.value)
-            .forEach((item) => {
-              designationSelect.append(
-                new Option(`${item.name} · ${item.designation_code}`, String(item.id))
-              );
-            });
-          if ([...designationSelect.options].some((option) => option.value === selectedId)) {
-            designationSelect.value = selectedId;
-          }
-        };
-        populateDesignations(currentDesignationId);
-        typeSelect.addEventListener("change", () => populateDesignations());
-        form.append(makeElement(
-          "p",
-          "admin-dialog-help",
-          "The designation list is restricted to the selected reporter type, so the two values cannot conflict."
-        ));
       },
       async (formData) => {
         const reporterTypeId = Number(formData.get("reporter_type_id"));
-        const designationId = Number(formData.get("reporter_designation_id"));
-        if (!Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1
-            || !Number.isSafeInteger(designationId) || designationId < 1) {
-          throw new Error("Choose an active reporter type and its designation.");
+        if (!Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1) {
+          throw new Error("Choose an active reporter type.");
         }
         await apiRequest(
-          `admin/reporter-applications/${application.id}/classification`,
+          `admin/reporter-applications/${application.id}/type`,
           "POST",
-          {
-            reporter_type_id: reporterTypeId,
-            reporter_designation_id: designationId
-          }
+          { reporter_type_id: reporterTypeId }
         );
         await refresh();
       },
@@ -6868,7 +6740,7 @@ async function openReporterAssignmentDialog(user, refresh) {
   const rtos = (options.rtos || []).filter((rto) => rto.is_active);
   openFormDialog(
     "Update reporter assignment",
-    "This changes the reporting area for an already-onboarded reporter while preserving their current designation and assignment history.",
+    "This changes the reporting area for an already-onboarded reporter while preserving their current reporter type and assignment history.",
     (form) => {
       form.append(makeElement("p", "admin-dialog-help", `${user.full_name || user.email} · ${user.email}`));
       const stateSelect = appendReporterSelect(form, "state_id", "State / UT", states,

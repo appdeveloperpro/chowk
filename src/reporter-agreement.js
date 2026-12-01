@@ -31,7 +31,8 @@ const tokenValues = new Set([
   "reporter.mobile_number"
 ]);
 const serviceTokenValues = new Set([
-  ...[...tokenValues].filter((token) => token !== "reporter.type"),
+  ...[...tokenValues].filter((token) =>
+    token !== "reporter.type" && token !== "reporter.designation"),
   "reporter.coverage_area",
   "reporter.district",
   "company.official_email",
@@ -47,8 +48,10 @@ const serviceTokenValues = new Set([
   "reporter.permanent_address_state",
   "reporter.permanent_address_postal_code",
   "reporter.date_of_birth",
-  "reporter.mobile_number"
+  "reporter.mobile_number",
+  "reporter.type"
 ]);
+const legacyServiceTokenValues = new Set([...serviceTokenValues, "reporter.designation"]);
 const reporterServiceAgreementLegalTerms = [
   { column: "agreement_record_retention_period", token: "agreement.record_retention_period", label: "Records retention period" },
   { column: "agreement_record_production_deadline", token: "agreement.record_production_deadline", label: "Records production deadline" },
@@ -71,7 +74,7 @@ const reporterServiceAgreementLiabilityReference = "See Section 11.7.";
 reporterServiceAgreementLegalTerms
   .filter(({ token }) => token !== "agreement.reporter_liability_summary")
   .forEach(({ token }) => serviceTokenValues.add(token));
-const serviceRenderTokenValues = new Set([...serviceTokenValues, "reporter.type"]);
+const serviceRenderTokenValues = legacyServiceTokenValues;
 const templatePath = path.join(__dirname, "reporter-agreement-template.txt");
 const fontDirectory = path.resolve(__dirname, "../node_modules/@fontsource/noto-sans-devanagari/files");
 const latinFont = path.join(fontDirectory, "noto-sans-devanagari-latin-400-normal.woff");
@@ -214,7 +217,7 @@ module.exports = {
   defaultReporterAgreementTemplate,
   normalizeReporterServiceAgreementTemplate,
   reporterAgreementTemplateFields: [...tokenValues]
-    .filter((token) => token !== "reporter.type")
+    .filter((token) => token !== "reporter.designation")
     .map((token) => `{{${token}}}`),
   reporterServiceAgreementTemplateFields: [...serviceTokenValues].map((token) => `{{${token}}}`),
   reporterServiceAgreementRenderTokens: serviceRenderTokenValues,
@@ -222,6 +225,6 @@ module.exports = {
   reporterServiceAgreementLegalTerms,
   renderReporterAgreementTemplate,
   unknownTemplateTokens,
-  unknownServiceTemplateTokens: (template) => unknownTemplateTokens(template, serviceTokenValues),
+  unknownServiceTemplateTokens: (template) => unknownTemplateTokens(template, legacyServiceTokenValues),
   reporterServiceAgreementTokens: serviceTokenValues
 };

@@ -422,7 +422,7 @@ async function credentialPrintPage(credential, request, token) {
             <dt>Coverage area</dt><dd>${escapeHtml(cardDetails.coverageArea || "Not recorded")}</dd>
             <dt>District</dt><dd>${escapeHtml(cardDetails.district || "Not recorded")}</dd>
             <dt>State</dt><dd>${escapeHtml(cardDetails.state || scope.state_name || "Not recorded")}</dd>
-            <dt>Designation</dt><dd>${escapeHtml(scope.reporter_type || "Reporter")}</dd>
+            <dt>Reporter type</dt><dd>${escapeHtml(scope.reporter_type || "Reporter")}</dd>
             <dt>Service agreement</dt><dd>${escapeHtml(credential.service_agreement_version || "Not recorded")}</dd>
           </dl>
         </section>
@@ -523,7 +523,7 @@ async function credentialPrintPage(credential, request, token) {
       <div class="card-brand"><img src="${credentialCardLogo}" alt="CHOWK News logo"></div>
       <section class="body">${photo}<div class="details">
         <h2 class="staff-name">${escapeHtml(credential.name || credential.name_snapshot)}</h2>
-        <p class="staff-role">${escapeHtml(String(credential.role || credential.role_snapshot).replaceAll("_", " "))}${scope.designation ? ` · ${escapeHtml(scope.designation)}` : ""}</p>
+        <p class="staff-role">${escapeHtml(String(credential.role || credential.role_snapshot).replaceAll("_", " "))}${scope.reporter_type ? ` · ${escapeHtml(scope.reporter_type)}` : ""}</p>
         <dl>
           <dt>Reporter ID</dt><dd>${escapeHtml(credential.reporter_code || credential.reporter_code_snapshot || "—")}</dd>
           <dt>Coverage area</dt><dd>${escapeHtml(cardDetails.coverageArea || "—")}</dd>
@@ -856,34 +856,30 @@ function apiErrorMessage(payload, fallback) {
     payload?.error || fallback;
 }
 
-function validateReporterDesignationRecord(record, isCreate) {
+function validateReporterTypeRecord(record, isCreate) {
   if (isCreate || record.name !== undefined) {
     if (typeof record.name !== "string" || record.name.trim().length < 2 || record.name.trim().length > 80) {
-      return "Reporter designation must contain between 2 and 80 characters.";
+      return "Reporter type must contain between 2 and 80 characters.";
     }
     record.name = record.name.trim();
   }
-  if (isCreate || record.designation_code !== undefined) {
-    if (typeof record.designation_code !== "string" || !/^\d{2}$/.test(record.designation_code.trim())) {
-      return "Reporter designation code must contain exactly 2 digits.";
-    }
-    record.designation_code = record.designation_code.trim();
+  if (!isCreate && record.type_code !== undefined) {
+    return "A reporter type code cannot be changed after creation because it is embedded in Reporter IDs.";
   }
-  if (isCreate || record.reporter_type_id !== undefined) {
-    const reporterTypeId = Number(record.reporter_type_id);
-    if (!Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1) {
-      return "Choose the reporter ID category linked to this designation.";
+  if (isCreate || record.type_code !== undefined) {
+    if (typeof record.type_code !== "string" || !/^\d{2}$/.test(record.type_code.trim())) {
+      return "Reporter ID type code must contain exactly 2 digits.";
     }
-    record.reporter_type_id = reporterTypeId;
+    record.type_code = record.type_code.trim();
   }
   if (record.description !== undefined) {
     if (typeof record.description !== "string" || record.description.trim().length > 300) {
-      return "Designation description must be 300 characters or fewer.";
+      return "Reporter type description must be 300 characters or fewer.";
     }
     record.description = record.description.trim();
   }
   if (record.is_active !== undefined && typeof record.is_active !== "boolean") {
-    return "Choose whether this reporter designation is active.";
+    return "Choose whether this reporter type is active.";
   }
   return null;
 }
@@ -2549,37 +2545,19 @@ async function adminRoute(request, response, requestUrl, session) {
     }
 
     if (pathname === "/api/admin/reporter-review-options" && request.method === "GET") {
-      const [reporterTypes, designations] = await Promise.all([
-        supabaseRequest(
-          "/rest/v1/reporter_types?select=id,name,type_code,description,is_active&order=name.asc&limit=500",
-          { token }
-        ),
-        supabaseRequest(
-          "/rest/v1/reporter_designations?select=id,name,designation_code,reporter_type_id,description,is_active&order=name.asc&limit=500",
-          { token }
-        )
-      ]);
-      for (const result of [reporterTypes, designations]) {
-        if (!result.response.ok) {
-          sendJson(response, result.response.status, {
-            error: apiErrorMessage(result.payload, "Reporter review options could not be loaded.")
-          });
-          return;
-        }
+      const reporterTypes = await supabaseRequest(
+        "/rest/v1/reporter_types?select=id,name,type_code,description,is_active&order=name.asc&limit=500",
+        { token }
+      );
+      if (!reporterTypes.response.ok) {
+        sendJson(response, reporterTypes.response.status, {
+          error: apiErrorMessage(reporterTypes.payload, "Reporter review options could not be loaded.")
+        });
+        return;
       }
-      const reporterTypesById = new Map((reporterTypes.payload || []).map((reporterType) => [
-        String(reporterType.id),
-        reporterType
-      ]));
       sendJson(response, 200, {
         success: true,
-        data: {
-          reporter_types: reporterTypes.payload || [],
-          reporter_designations: (designations.payload || []).map((designation) => ({
-            ...designation,
-            reporter_type: reporterTypesById.get(String(designation.reporter_type_id)) || null
-          }))
-        }
+        data: { reporter_types: reporterTypes.payload || [] }
       });
       return;
     }
@@ -4609,15 +4587,15 @@ async function adminRoute(request, response, requestUrl, session) {
         order: "location_type.asc,name.asc",
         fields: ["name", "slug", "location_type", "state_code", "rto_code", "parent_id", "is_active"]
       },
-      "reporter-designations": {
-        table: "reporter_designations",
-        select: "id,name,designation_code,reporter_type_id,description,is_active,created_at,reporter_type:reporter_types(id,name,type_code,is_active)",
+      "reporter-types": {
+        table: "reporter_types",
+        select: "id,name,type_code,description,is_active,created_at",
         order: "name.asc",
-        fields: ["name", "designation_code", "reporter_type_id", "description", "is_active"]
+        fields: ["name", "type_code", "description", "is_active"]
       },
       "reporter-applications": {
         table: "reporter_applications",
-        select: "id,user_id,location_id,state_id,rto_office_id,reporter_type_id,reporter_designation_id,service_agreement_issue_id,applicant_details_confirmed,status,review_note,review_requests,reviewed_by,reviewed_at,company_signer_name,company_signer_designation,company_signature_accepted,company_signed_at,company_signature_statement,created_at,user:profiles!reporter_applications_user_id_fkey(id,email,full_name,phone),state:states(state_name,state_code),rto:rto_offices(rto_code,city_name),reporter_type:reporter_types(id,name,type_code),reporter_designation:reporter_designations(id,name,designation_code)",
+        select: "id,user_id,location_id,state_id,rto_office_id,reporter_type_id,service_agreement_issue_id,applicant_details_confirmed,status,review_note,review_requests,reviewed_by,reviewed_at,company_signer_name,company_signer_designation,company_signature_accepted,company_signed_at,company_signature_statement,created_at,user:profiles!reporter_applications_user_id_fkey(id,email,full_name,phone),state:states(state_name,state_code),rto:rto_offices(rto_code,city_name),reporter_type:reporter_types(id,name,type_code)",
         order: "created_at.desc"
       },
       "live-streams": {
@@ -4653,7 +4631,7 @@ async function adminRoute(request, response, requestUrl, session) {
     if (pathname === "/api/admin/reporter-directory" && request.method === "GET") {
       const [reporters, assignments, applications, applicationDetails] = await Promise.all([
         supabaseRequest("/rest/v1/reporter_profiles?select=user_id,reporter_code,created_at,user:profiles!reporter_profiles_user_id_fkey(id,email,full_name,phone,role,created_at)&order=created_at.desc&limit=1000", { token }),
-        supabaseRequest("/rest/v1/reporter_assignments?select=id,user_id,rto_office_id,reporter_designation_id,effective_from,effective_to,rto:rto_offices(rto_code,city_name,state:states(state_code,state_name)),reporter_designation:reporter_designations(id,name)&order=effective_from.desc&limit=2000", { token }),
+        supabaseRequest("/rest/v1/reporter_assignments?select=id,user_id,rto_office_id,reporter_type_id,effective_from,effective_to,rto:rto_offices(rto_code,city_name,state:states(state_code,state_name)),reporter_type:reporter_types(id,name,type_code)&order=effective_from.desc&limit=2000", { token }),
         supabaseRequest("/rest/v1/reporter_applications?select=id,user_id,status,created_at&status=in.(approved,active)&order=created_at.desc&limit=1000", { token }),
         supabaseRequest("/rest/v1/reporter_application_private_details?select=application_id,user_id,coverage_area:locations!reporter_application_private_details_coverage_area_id_fkey(name)&limit=1000", { token })
       ]);
@@ -4694,14 +4672,14 @@ async function adminRoute(request, response, requestUrl, session) {
     }
 
     if (pathname === "/api/admin/reporter-options" && request.method === "GET") {
-      const [states, rtos, designations, reporterJobAgreement, organizationProfile] = await Promise.all([
+      const [states, rtos, reporterTypes, reporterJobAgreement, organizationProfile] = await Promise.all([
         supabaseRequest("/rest/v1/states?select=id,state_code,state_name,is_active&order=state_name.asc&limit=500", { token }),
         supabaseRequest("/rest/v1/rto_offices?select=id,state_id,rto_code,city_name,is_active&order=rto_code.asc&limit=1000", { token }),
-        supabaseRequest("/rest/v1/reporter_designations?select=id,name,designation_code,reporter_type_id,description,is_active,reporter_type:reporter_types(id,name,type_code,is_active)&order=name.asc&limit=500", { token }),
+        supabaseRequest("/rest/v1/reporter_types?select=id,name,type_code,description,is_active&order=name.asc&limit=500", { token }),
         supabaseRequest("/rest/v1/staff_role_agreement_versions?select=id,version,status,published_at&role=eq.reporter&status=eq.published&order=published_at.desc&limit=1", { token }),
         supabaseRequest("/rest/v1/reporter_organization_profile?select=id,legal_name,trade_name,entity_type,registered_address,registration_number,official_email,official_phone,website_url,is_verified,updated_at&limit=1", { token })
       ]);
-      for (const result of [states, rtos, designations, reporterJobAgreement, organizationProfile]) {
+      for (const result of [states, rtos, reporterTypes, reporterJobAgreement, organizationProfile]) {
         if (!result.response.ok) {
           sendJson(response, result.response.status, {
             error: apiErrorMessage(result.payload, "Reporter configuration could not be loaded.")
@@ -4712,7 +4690,7 @@ async function adminRoute(request, response, requestUrl, session) {
       sendJson(response, 200, { success: true, data: {
         states: states.payload || [],
         rtos: rtos.payload || [],
-        reporter_designations: designations.payload || [],
+        reporter_types: reporterTypes.payload || [],
         reporter_job_agreement: reporterJobAgreement.payload?.[0] || null,
         organization_profile: organizationProfile.payload?.[0] || null
       } });
@@ -4801,7 +4779,7 @@ async function adminRoute(request, response, requestUrl, session) {
         "reporter.rto": "Sample reporting area",
         "reporter.state": "Sample State",
         "reporter.designation": "District Reporter",
-        "reporter.type": ""
+        "reporter.type": "District Reporter"
       };
       const pdf = await createReporterAgreementPdf(body.template_content, sampleData, { preview: true });
       sendPdf(response, pdf, "reporter-agreement-admin-preview.pdf");
@@ -4826,7 +4804,7 @@ async function adminRoute(request, response, requestUrl, session) {
       return;
     }
 
-    const collectionMatch = pathname.match(/^\/api\/admin\/(locations|reporter-designations|reporter-applications|live-streams|reports|comments|media|audit-logs|contributors|content-assignments|opinion-submissions)$/);
+    const collectionMatch = pathname.match(/^\/api\/admin\/(locations|reporter-types|reporter-applications|live-streams|reports|comments|media|audit-logs|contributors|content-assignments|opinion-submissions)$/);
     const collection = collectionMatch && collections[collectionMatch[1]];
     if (collection && request.method === "GET") {
       const query = new URLSearchParams({
@@ -4893,8 +4871,8 @@ async function adminRoute(request, response, requestUrl, session) {
       const record = Object.fromEntries(collection.fields
         .filter((field) => body[field] !== undefined)
         .map((field) => [field, body[field]]));
-      if (collection.table === "reporter_designations") {
-        const validationError = validateReporterDesignationRecord(record, true);
+      if (collection.table === "reporter_types") {
+        const validationError = validateReporterTypeRecord(record, true);
         if (validationError) {
           sendJson(response, 400, { error: validationError });
           return;
@@ -4934,8 +4912,8 @@ async function adminRoute(request, response, requestUrl, session) {
       });
       sendJson(response, result.response.status, result.response.ok
         ? { success: true, data: result.payload?.[0] }
-        : { error: collection.table === "reporter_designations" && result.payload?.code === "23505"
-          ? "That designation name or code is already in use."
+        : { error: collection.table === "reporter_types" && result.payload?.code === "23505"
+          ? "That reporter type name or code is already in use."
           : apiErrorMessage(result.payload, `The ${collection.table} record could not be created.`) });
       return;
     }
@@ -5063,9 +5041,13 @@ async function adminRoute(request, response, requestUrl, session) {
       return;
     }
 
-    const collectionRecord = pathname.match(/^\/api\/admin\/(locations|reporter-designations|live-streams|reports|comments|media)\/(\d+)$/);
+    const collectionRecord = pathname.match(/^\/api\/admin\/(locations|reporter-types|live-streams|reports|comments|media)\/(\d+)$/);
     if (collectionRecord && ["PATCH", "DELETE"].includes(request.method)) {
       const config = collections[collectionRecord[1]];
+      if (config.table === "reporter_types" && request.method === "DELETE") {
+        sendJson(response, 405, { error: "Reporter types cannot be deleted. Deactivate types that are no longer used." });
+        return;
+      }
       if (!config.fields && request.method === "PATCH") {
         sendJson(response, 405, { error: "This record cannot be changed here." });
         return;
@@ -5074,8 +5056,8 @@ async function adminRoute(request, response, requestUrl, session) {
       const record = Object.fromEntries((config.fields || [])
         .filter((field) => body[field] !== undefined)
         .map((field) => [field, body[field]]));
-      if (config.table === "reporter_designations") {
-        const validationError = validateReporterDesignationRecord(record, false);
+      if (config.table === "reporter_types") {
+        const validationError = validateReporterTypeRecord(record, false);
         if (validationError) {
           sendJson(response, 400, { error: validationError });
           return;
@@ -5117,8 +5099,8 @@ async function adminRoute(request, response, requestUrl, session) {
       );
       sendJson(response, result.response.status, result.response.ok
         ? { success: true, data: result.payload }
-        : { error: config.table === "reporter_designations" && result.payload?.code === "23505"
-          ? "That designation name or code is already in use."
+        : { error: config.table === "reporter_types" && result.payload?.code === "23505"
+          ? "That reporter type name or code is already in use."
           : apiErrorMessage(result.payload, "The newsroom record could not be updated.") });
       return;
     }
@@ -5155,61 +5137,34 @@ async function adminRoute(request, response, requestUrl, session) {
       return;
     }
 
-    const reporterDesignation = pathname.match(
-      /^\/api\/admin\/reporter-applications\/(\d+)\/designation$/
-    );
-    if (reporterDesignation && request.method === "POST") {
-      const body = await readJsonBody(request);
-      const designationId = Number(body.designation_id);
-      if (!Number.isSafeInteger(designationId) || designationId < 1) {
-        sendJson(response, 400, { error: "Choose an active reporter designation." });
-        return;
-      }
-      const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_set_reporter_designation", {
-        method: "POST",
-        token,
-        body: {
-          target_application: Number(reporterDesignation[1]),
-          target_designation: designationId
-        }
-      });
-      sendJson(response, result.response.status, result.response.ok
-        ? { success: true }
-        : { error: apiErrorMessage(result.payload, "Reporter designation could not be assigned.") });
-      return;
-    }
-
     const reporterClassification = pathname.match(
-      /^\/api\/admin\/reporter-applications\/(\d+)\/classification$/
+      /^\/api\/admin\/reporter-applications\/(\d+)\/type$/
     );
     if (reporterClassification && request.method === "POST") {
       const body = await readJsonBody(request);
       const applicationId = Number(reporterClassification[1]);
       const reporterTypeId = Number(body.reporter_type_id);
-      const designationId = Number(body.reporter_designation_id);
       if (!Number.isSafeInteger(applicationId) || applicationId < 1
-          || !Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1
-          || !Number.isSafeInteger(designationId) || designationId < 1) {
+          || !Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1) {
         sendJson(response, 400, {
-          error: "Choose a valid reporter application, type, and designation."
+          error: "Choose a valid reporter application and reporter type."
         });
         return;
       }
       const result = await supabaseRequest(
-        "/rest/v1/rpc/chowk_admin_update_approved_reporter_classification",
+        "/rest/v1/rpc/chowk_admin_update_approved_reporter_type",
         {
           method: "POST",
           token,
           body: {
             target_application: applicationId,
-            target_reporter_type: reporterTypeId,
-            target_designation: designationId
+            target_reporter_type: reporterTypeId
           }
         }
       );
       sendJson(response, result.response.status, result.response.ok
         ? { success: true }
-        : { error: apiErrorMessage(result.payload, "Reporter type and designation could not be updated.") });
+        : { error: apiErrorMessage(result.payload, "Reporter type could not be updated.") });
       return;
     }
 
@@ -5285,10 +5240,10 @@ async function adminRoute(request, response, requestUrl, session) {
         });
         return;
       }
-      const designationId = decision === "approved" ? Number(body.designation_id) : null;
+      const reporterTypeId = decision === "approved" ? Number(body.reporter_type_id) : null;
       if (decision === "approved"
-          && (!Number.isSafeInteger(designationId) || designationId < 1)) {
-        sendJson(response, 400, { error: "Choose a reporter designation before approving the application." });
+          && (!Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1)) {
+        sendJson(response, 400, { error: "Choose a reporter type before approving the application." });
         return;
       }
       const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_review_reporter_application_scoped", {
@@ -5302,8 +5257,7 @@ async function adminRoute(request, response, requestUrl, session) {
           signer_designation: reviewerDesignation,
           signature_accepted: body.signature_accepted === true,
           requested_fields: reviewRequests,
-          target_designation: designationId,
-          target_type: null
+          target_reporter_type: reporterTypeId
         }
       });
       sendJson(response, result.response.status, result.response.ok
@@ -5883,7 +5837,7 @@ async function adminRoute(request, response, requestUrl, session) {
       if (!state.payload?.[0] || !rto.payload?.[0]
           || !Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1
           || Number(rto.payload[0].state_id) !== stateId) {
-        sendJson(response, 400, { error: "Choose an active RTO/reporting area belonging to the selected state. The reporter also needs a current designation assignment." });
+        sendJson(response, 400, {         error: "Choose an active RTO/reporting area belonging to the selected state. The reporter also needs a current reporter type assignment." });
         return;
       }
       if (profile.payload[0].role !== "reporter") {

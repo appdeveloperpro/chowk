@@ -1290,11 +1290,15 @@ function renderReporterAdminSection(section, root, data) {
       applicant_name: application.user?.full_name || "—",
       email: application.user?.email || "—",
       state_name: application.state?.state_name || "—",
-      city: application.rto?.city_name && application.rto?.rto_code
+      reporting_area: [
+        application.rto?.city_name && application.rto?.rto_code
         ? `${application.rto.city_name} (${application.rto.rto_code})`
-        : application.rto?.city_name || application.rto?.rto_code || "—",
-      area_coverage: application.coverage_area_name || "—",
-      reporting_category: application.reporter_type?.name || "Pending admin assignment",
+        : application.rto?.city_name || application.rto?.rto_code,
+        application.coverage_area_name
+      ].filter(Boolean).join(" · ") || "—",
+      reporter_type: application.reporter_type?.name
+        || (application.status === "pending" ? "Pending admin assignment" : "Not assigned"),
+      reporter_designation: application.reporter_designation?.name || "Not assigned",
       details_confirmed: application.applicant_details_confirmed ? "Confirmed" : "Not recorded"
     }));
     reporterPanel(root, "Reporter applications", rows, section);
@@ -5274,7 +5278,7 @@ function buildTable(rows, section) {
     : section === "users" || section === "accounts"
     ? ["full_name", "email", "phone", "role", "requested_role", "staff_status", "created_at"]
     : section === "reporter-applications"
-      ? ["applicant_name", "email", "state_name", "city", "area_coverage", "reporting_category", "status"]
+      ? ["applicant_name", "email", "state_name", "reporting_area", "reporter_type", "reporter_designation", "status"]
       : section === "reporter-credentials"
         ? ["name", "role", "type", "reference", "status", "scope", "valid_until"]
         : section === "reporter-directory"

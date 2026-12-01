@@ -74,6 +74,9 @@ test("one reviewer designation selects its linked reporter ID category", () => {
   assert.match(reviewDialog, /item\.reporter_type\?\.name/);
   assert.doesNotMatch(reviewDialog, /"Reporting category"|reporter_type_id/);
   assert.match(server, /target_type: null/);
+  assert.match(adminDashboard, /reporter_type: application\.reporter_type\?\.name/);
+  assert.match(adminDashboard, /reporter_designation: application\.reporter_designation\?\.name/);
+  assert.match(adminDashboard, /"reporter_type", "reporter_designation", "status"/);
 });
 
 test("reporter access stays subscriber-only until onboarding agreements and authority are complete", () => {

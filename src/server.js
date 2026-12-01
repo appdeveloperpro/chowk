@@ -7558,6 +7558,12 @@ const server = http.createServer((request, response) => {
               sendJson(response, 400, { error: "The reporter application reference is invalid." });
               return;
             }
+            if (currentApplication && currentApplication.status !== "needs_information") {
+              sendJson(response, 409, {
+                error: "This application cannot be edited unless an administrator requests specific updates."
+              });
+              return;
+            }
             if (!body.private_details || typeof body.private_details !== "object"
                 || Array.isArray(body.private_details)
                 || !Array.isArray(body.application_documents)
@@ -7621,42 +7627,13 @@ const server = http.createServer((request, response) => {
               return;
             }
 
-            const rejectedReapplication = currentApplication?.status === "rejected";
-            if (currentApplication && !rejectedReapplication) {
-              sendJson(response, 409, { error: "This application cannot be submitted again in its current state." });
-              return;
-            }
-            if (rejectedReapplication && requestedApplicationId !== Number(currentApplication.id)) {
-              sendJson(response, 409, { error: "Reload the rejected application before resubmitting it." });
+            if (currentApplication) {
+              sendJson(response, 409, {
+                error: "This application cannot be resubmitted in its current state."
+              });
               return;
             }
 
-            let applicationDocuments = body.application_documents;
-            if (rejectedReapplication) {
-              const existingDocuments = await supabaseRequest(
-                `/rest/v1/reporter_application_documents?select=document_type,storage_path,mime_type,sha256&application_id=eq.${encodeURIComponent(requestedApplicationId)}&user_id=eq.${encodeURIComponent(session.identity.id)}&order=document_type.asc`,
-                { token: session.token }
-              );
-              if (!existingDocuments.response.ok) {
-                sendJson(response, existingDocuments.response.status, {
-                  error: apiErrorMessage(existingDocuments.payload, "Existing application documents could not be loaded for resubmission.")
-                });
-                return;
-              }
-              const documentsByType = new Map((existingDocuments.payload || []).map((document) => [
-                document.document_type,
-                document
-              ]));
-              for (const document of applicationDocuments) {
-                documentsByType.set(document.document_type, document);
-              }
-              applicationDocuments = [...documentsByType.values()];
-            }
-
-            if (![stateId, rtoId].every((id) => Number.isSafeInteger(id) && id > 0)) {
-              sendJson(response, 400, { error: "Choose a valid State and District." });
-              return;
-            }
             const submission = await supabaseRequest(
               "/rest/v1/rpc/chowk_submit_reporter_application_with_private_details",
               {
@@ -7674,7 +7651,7 @@ const server = http.createServer((request, response) => {
                   target_document_sha256: null,
                   target_document_path: null,
                   private_details: body.private_details,
-                  application_documents: applicationDocuments
+                  application_documents: body.application_documents
                 }
               }
             );
@@ -7685,6 +7662,39 @@ const server = http.createServer((request, response) => {
           }
           if (requestUrl.pathname === "/api/reporter/application-documents" && request.method === "POST") {
             const body = await readJsonBody(request, 7 * 1024 * 1024);
+            if (session.identity.role !== "subscriber") {
+              sendJson(response, 403, { error: "Only subscriber accounts can upload application documents." });
+              return;
+            }
+            const statusResult = await supabaseRequest("/rest/v1/rpc/chowk_reporter_status", {
+              method: "POST",
+              token: session.token
+            });
+            if (!statusResult.response.ok) {
+              sendJson(response, statusResult.response.status, {
+                error: apiErrorMessage(statusResult.payload, "Reporter application status could not be loaded.")
+              });
+              return;
+            }
+            const application = statusResult.payload?.application;
+            if (application && application.status !== "needs_information") {
+              sendJson(response, 409, {
+                error: "Application documents cannot be changed unless an administrator requests an update."
+              });
+              return;
+            }
+            if (application?.status === "needs_information") {
+              const isRequestedDocument = Array.isArray(application.review_requests)
+                && application.review_requests.some((item) =>
+                  item?.kind === "reupload" && item.field === body.document_type
+                );
+              if (!isRequestedDocument) {
+                sendJson(response, 403, {
+                  error: "An administrator must request this document before you can replace it."
+                });
+                return;
+              }
+            }
             const document = await uploadReporterApplicationDocument(
               body,
               session.identity.id,

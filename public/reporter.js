@@ -474,21 +474,23 @@ function readFileAsBase64(file) {
 
 function renderApplicationForm(action, existing = null) {
   const resubmitting = action === "resubmit";
-  if (resubmitting && existing?.status === "needs_information") {
-    renderTargetedReporterResubmission(existing);
+  if (resubmitting) {
+    if (existing?.status === "needs_information") {
+      renderTargetedReporterResubmission(existing);
+      return;
+    }
+    applicationPanel.replaceChildren(
+      element("h2", "", "Application already submitted"),
+      element("p", "reporter-card-copy", "You can only edit fields an administrator has specifically requested.")
+    );
+    applicationPanel.hidden = false;
     return;
   }
   applicationPanel.replaceChildren();
   applicationPanel.hidden = false;
   applicationPanel.append(
-    element("h2", "", resubmitting
-      ? "Update your application"
-      : "Reporter application"),
-    element("p", "reporter-card-copy", resubmitting
-      ? existing?.status === "rejected"
-        ? "Review the feedback, correct your details and resubmit for review. Your account remains available while the application is assessed."
-        : "Update the requested details and resubmit for review. Your account remains available while the application is assessed."
-      : "Share your details, preferred reporting area and required documents. Your application is reviewed separately; your account remains a subscriber until onboarding is complete.")
+    element("h2", "", "Reporter application"),
+    element("p", "reporter-card-copy", "Share your details, preferred reporting area and required documents. Your application is reviewed separately; your account remains a subscriber until onboarding is complete.")
   );
 
   const form = element("form", "reporter-form-grid");
@@ -1696,10 +1698,17 @@ function renderStatus() {
       statusPanel.append(history);
     }
   }
-  if (application?.status === "needs_information" || application?.status === "rejected") {
+  if (application?.status === "needs_information") {
     renderApplicationForm("resubmit", application);
-  }
-  else if (!application && identity.role === "subscriber") renderApplicationForm("new");
+  } else if (application?.status === "rejected") {
+    applicationPanel.replaceChildren();
+    applicationPanel.hidden = true;
+    statusPanel.append(element(
+      "p",
+      "reporter-next-step",
+      "This application was not approved. Editing and resubmission are unavailable unless an administrator requests specific updates."
+    ));
+  } else if (!application && identity.role === "subscriber") renderApplicationForm("new");
   else {
     applicationPanel.replaceChildren();
     applicationPanel.hidden = true;

@@ -715,7 +715,7 @@ async function loadWorkflowPage(page, tabKey = activeWorkflowTabs[page]) {
     applications: "Review reporter applications and newsroom role invitations in one queue.",
     directory: "Browse reporters and newsroom staff by their assigned newsroom role.",
     agreements: "Manage Reporter and newsroom role agreements, wording, and acceptance records.",
-    credentials: "Issue and manage staff ID cards and reporter authority letters."
+    credentials: "Issue credentials after current agreement acceptance and admin mobile verification; manage cleanup retries."
   }[page]);
   renderWorkflowTabs(root, page, tabKey);
   if (page === "agreements") renderAgreementModeTabs(root);
@@ -805,7 +805,7 @@ async function loadWorkflowPage(page, tabKey = activeWorkflowTabs[page]) {
       root.append(makeElement(
         "p",
         "admin-workflow-scope-note",
-        "Issue and manage ID cards for approved newsroom staff. Reporters must accept the current Reporter job agreement before credentials can be issued."
+        "Issue and manage newsroom credentials. Approved reporters must accept the current Reporter job agreement and have an admin-confirmed application mobile number before issuance."
       ));
       const result = await apiRequest(modules["reporter-credentials"].path);
       renderReporterAdminSection("reporter-credentials", root, unwrapData(result));
@@ -1396,6 +1396,24 @@ function renderReporterAdminSection(section, root, data) {
     });
     reporterActionButton(root, "Issue credential", () => void openCredentialDialog(data.staff || []));
     reporterPanel(root, "Issued staff credentials", rows, section);
+    const cleanupRows = (Array.isArray(data.cleanup_tasks) ? data.cleanup_tasks : []).map((task) => {
+      const pathSegments = String(task.storage_path || "").split("/");
+      return {
+        document: pathSegments.slice(-2).join(" / ") || "Private document",
+        reason: String(task.reason || "").replaceAll("_", " "),
+        status: task.status,
+        attempts: task.attempt_count,
+        last_error: task.last_error || "—",
+        requested_at: formatDate(task.requested_at),
+        id: task.id
+      };
+    });
+    root.append(makeElement(
+      "p",
+      "admin-dialog-help",
+      "Unlinked private documents that failed automatic cleanup are queued here. Retrying rechecks that the file is not attached to an application."
+    ));
+    reporterPanel(root, "Private document cleanup queue", cleanupRows, "reporter-document-cleanup");
     return;
   }
 
@@ -2137,7 +2155,7 @@ async function openCredentialDialog(staff) {
   if (!eligibleStaff.length) {
     void showAdminMessage(
       "No eligible staff members",
-      "Credential issuance is available for newsroom staff and approved reporters who have accepted the current agreement for their role."
+      "Approved reporters need the current Reporter job agreement and an admin-confirmed application mobile number before credentials can be issued. Verify the number from the application's private details."
     );
     return;
   }
@@ -5218,6 +5236,8 @@ function buildTable(rows, section) {
   if (!rows.length) {
     const message = section === "reporter-credentials"
       ? "No credentials have been issued yet. Issued ID cards and authority letters will appear here."
+      : section === "reporter-document-cleanup"
+        ? "No private document cleanup tasks are pending."
       : "No records are available.";
     return makeElement("p", "admin-empty", message);
   }
@@ -5233,6 +5253,8 @@ function buildTable(rows, section) {
       ? ["applicant_name", "email", "state_name", "reporting_area", "reporter_position", "status"]
       : section === "reporter-credentials"
         ? ["name", "role", "type", "reference", "status", "scope", "valid_until"]
+        : section === "reporter-document-cleanup"
+          ? ["document", "reason", "status", "attempts", "last_error", "requested_at"]
         : section === "reporter-directory"
           ? ["full_name", "email", "reporter_code", "current_assignment", "assignment_history"]
           : section === "workflow-directory"
@@ -5243,7 +5265,7 @@ function buildTable(rows, section) {
     ...rows.flatMap((row) => Object.keys(row))
   ])]
     .filter((key) => !key.startsWith("_") && !excluded.has(key) && !internalColumns.has(key) && key !== "document_url")
-    .slice(0, section === "locations" || section === "reporter-applications" || section === "reporter-credentials" ? 7 : section === "reporter-coverage" || section === "reporter-directory" || section === "workflow-directory" ? 7 : 5);
+    .slice(0, section === "locations" || section === "reporter-applications" || section === "reporter-credentials" || section === "reporter-document-cleanup" ? 7 : section === "reporter-coverage" || section === "reporter-directory" || section === "workflow-directory" ? 7 : 5);
   const wrapper = makeElement("div", "admin-table-wrap");
   const table = document.createElement("table");
   const head = document.createElement("thead");
@@ -5434,7 +5456,10 @@ async function openOpinionConversionDialog(row, refresh) {
 function addRowActions(container, row, section) {
   const id = recordId(row);
   if (!id) return;
-  const refresh = () => loadSection(section === "workflow-directory" ? "directory" : section);
+  const refresh = () => loadSection(
+    section === "workflow-directory" ? "directory"
+      : section === "reporter-document-cleanup" ? "reporter-credentials" : section
+  );
 
   if (section === "contributors") {
     rowButton(container, "Edit", () => openConfiguredRecordDialog(section, row));
@@ -5743,6 +5768,16 @@ function addRowActions(container, row, section) {
         void runAction(() => apiRequest(`admin/reporter-applications/${id}`, "DELETE"), refresh);
       });
     }, "admin-row-button danger");
+    return;
+  }
+
+  if (section === "reporter-document-cleanup") {
+    rowButton(container, "Retry deletion", () =>
+      void runAction(
+        () => apiRequest(`admin/reporter-document-cleanup/${id}/retry`, "POST", {}),
+        refresh
+      )
+    );
     return;
   }
 
@@ -6171,6 +6206,11 @@ async function openReporterPrivateDetailsDialog(application) {
     const detailsGrid = makeElement("div", "admin-application-private-grid");
     [
       ["Mobile number", details.mobile_number],
+      ["Mobile verification", details.mobile_number
+        && details.mobile_number === details.verified_mobile_number
+        && details.mobile_number_verified_at
+        ? `Confirmed on ${formatDate(details.mobile_number_verified_at)}`
+        : "Not confirmed"],
       ["Date of birth", details.date_of_birth],
       ["Age at application", details.age_at_application == null ? "—" : `${details.age_at_application} years`],
       ["Father's first name", details.father_first_name],
@@ -6252,6 +6292,40 @@ async function openReporterPrivateDetailsDialog(application) {
       body.append(makeElement("p", "admin-empty", "No private documents were found for this application."));
     }
     const actions = makeElement("div", "admin-dialog-actions");
+    const mobileVerified = Boolean(details.mobile_number
+      && details.mobile_number === details.verified_mobile_number
+      && details.mobile_number_verified_at);
+    if (!mobileVerified && details.mobile_number
+        && ["admin", "super_admin"].includes(sessionIdentity?.role)) {
+      const verifyMobile = makeElement("button", "admin-secondary-button", "Confirm mobile number");
+      verifyMobile.type = "button";
+      verifyMobile.addEventListener("click", async () => {
+        const confirmed = await confirmAdminAction(
+          "Confirm applicant mobile number?",
+          "Only confirm after you have independently checked that the applicant can be reached at this number. This is a manual admin check, not an OTP verification.",
+          "Confirm number",
+          false
+        );
+        if (!confirmed) return;
+        verifyMobile.disabled = true;
+        try {
+          await apiRequest(
+            `admin/reporter-applications/${application.id}/verify-mobile`,
+            "POST",
+            {}
+          );
+          dialog.close();
+          void showAdminMessage(
+            "Mobile number confirmed",
+            "The number is recorded as admin-confirmed. Credential issuance still requires application approval and acceptance of the current Reporter job agreement."
+          );
+        } catch (error) {
+          verifyMobile.disabled = false;
+          void showAdminMessage("Mobile verification failed", error.message);
+        }
+      });
+      actions.append(verifyMobile);
+    }
     const close = makeElement("button", "admin-primary-button", "Close");
     close.type = "button";
     close.addEventListener("click", () => dialog.close());

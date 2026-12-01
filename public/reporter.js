@@ -678,7 +678,7 @@ function renderApplicationForm(action, existing = null) {
     areaStep.append(element(
       "p",
       "reporter-card-copy reporter-category-note reporter-field-full",
-      "Reporting category is assigned by the review team after your application is reviewed."
+      "Your Reporter position is assigned by the review team after your application is reviewed."
     ));
     const refreshCoverageAreas = (rtoOfficeId = "", selectedCoverageAreaId = "") => {
       const selectedDistrict = (options.rtos || []).find((district) =>
@@ -961,7 +961,7 @@ function renderApplicationForm(action, existing = null) {
             element("span", "", `State: ${selectedState?.state_name || "—"}`),
             element("span", "", `District and RTO code: ${selectedRto ? `${reporterDistrictLabel(selectedRto)} · RTO ${selectedRto.rto_code}` : "—"}`),
             element("span", "", `Coverage Area: ${selectedCoverageArea?.name || "—"}`),
-            element("span", "", "Reporting category: Assigned by the review team."),
+            element("span", "", "Reporter position: Assigned by the review team."),
             element("span", "", `Preferred locations: ${preferredLocationValues.join(", ") || "None provided"}`),
             element("span", "", `Emergency contact: ${String(values.get("emergency_contact_name") || "")} · ${String(values.get("emergency_contact_phone") || "")}`),
             element("span", "", `Documents attached: ${new Set([...applicationFiles.keys(), ...(cropper.input.files?.length ? ["profile_photo"] : [])]).size} of 5`),
@@ -989,6 +989,9 @@ function renderApplicationForm(action, existing = null) {
     const values = new FormData(form);
     const uploadedDocuments = [];
     const newlyUploadedDocuments = [];
+    const cleanupWarnings = [];
+    const cleanupErrors = [];
+    let applicationSubmitted = false;
     try {
       if (cropper.input.files?.length) {
         applicationFiles.set("profile_photo", await cropper.file());
@@ -1048,31 +1051,49 @@ function renderApplicationForm(action, existing = null) {
       };
       payload.application_documents = uploadedDocuments;
       await request("/api/reporter/applications", "POST", payload);
+      applicationSubmitted = true;
       for (const oldDocument of existing?.documents || []) {
         const replacement = uploadedDocuments.find((item) => item.document_type === oldDocument.document_type);
         if (!replacement || replacement.storage_path === oldDocument.storage_path) continue;
         try {
-          await request("/api/reporter/application-documents", "DELETE", {
-            storage_path: oldDocument.storage_path
+          const cleanup = await request("/api/reporter/application-documents", "DELETE", {
+            storage_path: oldDocument.storage_path,
+            reason: "replaced_document"
           });
+          if (cleanup.cleanup_queued) cleanupWarnings.push(cleanup.message);
         } catch (cleanupError) {
-          console.error("Could not remove a replaced reporter document:", cleanupError.message);
+          cleanupWarnings.push(cleanupError.message);
+          cleanupErrors.push(cleanupError.message);
         }
       }
-      showMessage("Your reporter application was submitted.", true);
+      showMessage(
+        cleanupWarnings.length
+          ? `Your reporter application was submitted. ${cleanupWarnings.join(" ")}`
+          : "Your reporter application was submitted.",
+        cleanupErrors.length === 0
+      );
       cropper?.dispose();
       await loadReporterDesk();
     } catch (error) {
+      if (applicationSubmitted) {
+        showMessage(`Your reporter application was submitted, but its latest status could not be loaded: ${error.message}`);
+        return;
+      }
       for (const document of newlyUploadedDocuments) {
         try {
-          await request("/api/reporter/application-documents", "DELETE", {
-            storage_path: document.storage_path
+          const cleanup = await request("/api/reporter/application-documents", "DELETE", {
+            storage_path: document.storage_path,
+            reason: "submission_failed"
           });
+          if (cleanup.cleanup_queued) cleanupWarnings.push(cleanup.message);
         } catch (cleanupError) {
-          console.error("Could not remove an unsubmitted reporter document:", cleanupError.message);
+          cleanupWarnings.push(cleanupError.message);
+          cleanupErrors.push(cleanupError.message);
         }
       }
-      showMessage(error.message);
+      showMessage(cleanupWarnings.length
+        ? `${error.message} ${cleanupWarnings.join(" ")}`
+        : error.message);
     } finally {
       submit.disabled = false;
       submit.textContent = resubmitting ? "Confirm and resubmit" : "Confirm and submit";
@@ -1429,6 +1450,9 @@ function renderTargetedReporterResubmission(application) {
     submit.disabled = true;
     submit.textContent = "Submitting update…";
     const uploadedDocuments = [];
+    const cleanupWarnings = [];
+    const cleanupErrors = [];
+    let applicationSubmitted = false;
     try {
       for (const [field, { input, cropper }] of documentInputs) {
         let file = input.files?.[0];
@@ -1465,27 +1489,49 @@ function renderTargetedReporterResubmission(application) {
         application_documents: uploadedDocuments
       };
       await request("/api/reporter/applications", "POST", payload);
+      applicationSubmitted = true;
 
       for (const replacement of uploadedDocuments) {
         const oldDocument = documentRecords.get(replacement.document_type);
         if (!oldDocument || oldDocument.storage_path === replacement.storage_path) continue;
         try {
-          await request("/api/reporter/application-documents", "DELETE", { storage_path: oldDocument.storage_path });
+          const cleanup = await request("/api/reporter/application-documents", "DELETE", {
+            storage_path: oldDocument.storage_path,
+            reason: "replaced_document"
+          });
+          if (cleanup.cleanup_queued) cleanupWarnings.push(cleanup.message);
         } catch (cleanupError) {
-          console.error("Could not remove a replaced reporter document:", cleanupError.message);
+          cleanupWarnings.push(cleanupError.message);
+          cleanupErrors.push(cleanupError.message);
         }
       }
-      showMessage("Your requested updates were sent to the admin for review.", true);
+      showMessage(
+        cleanupWarnings.length
+          ? `Your requested updates were sent to the admin for review. ${cleanupWarnings.join(" ")}`
+          : "Your requested updates were sent to the admin for review.",
+        cleanupErrors.length === 0
+      );
       await loadReporterDesk();
     } catch (error) {
+      if (applicationSubmitted) {
+        showMessage(`Your requested updates were submitted, but the latest status could not be loaded: ${error.message}`);
+        return;
+      }
       for (const document of uploadedDocuments) {
         try {
-          await request("/api/reporter/application-documents", "DELETE", { storage_path: document.storage_path });
+          const cleanup = await request("/api/reporter/application-documents", "DELETE", {
+            storage_path: document.storage_path,
+            reason: "submission_failed"
+          });
+          if (cleanup.cleanup_queued) cleanupWarnings.push(cleanup.message);
         } catch (cleanupError) {
-          console.error("Could not remove an unsubmitted reporter document:", cleanupError.message);
+          cleanupWarnings.push(cleanupError.message);
+          cleanupErrors.push(cleanupError.message);
         }
       }
-      showMessage(error.message);
+      showMessage(cleanupWarnings.length
+        ? `${error.message} ${cleanupWarnings.join(" ")}`
+        : error.message);
     } finally {
       submit.disabled = false;
       submit.textContent = "Send requested update";
@@ -1532,6 +1578,11 @@ function renderReporterJobAgreement(application) {
     ? "Reporter job agreement"
     : "Step 1 · Reporter job agreement"));
   panel.append(element("p", "reporter-card-copy", `Review the exact personalized agreement, version ${agreement.version}.`));
+  panel.append(element(
+    "p",
+    "reporter-card-copy",
+    "This is an in-app acknowledgment recorded with your account, not a certified electronic signature."
+  ));
   panel.append(element("pre", "staff-agreement-copy", agreement.resolved_content));
   if (agreement.accepted) {
     panel.append(element("span", "reporter-status-pill active", `Accepted · v${agreement.version}`));
@@ -1544,6 +1595,15 @@ function renderReporterJobAgreement(application) {
     checkbox.required = true;
     acceptance.append(checkbox, element("span", "", "I have reviewed and accept this Reporter job agreement."));
     form.append(acceptance);
+    const signerName = addField(
+      form,
+      "Type your full name as shown on your account",
+      "signer_name",
+      "text",
+      identity?.full_name || identity?.name || "",
+      { minLength: 2, maxLength: 120, autocomplete: "name" }
+    );
+    signerName.required = true;
     const submit = element("button", "reporter-button", "Accept Reporter job agreement");
     submit.type = "submit";
     form.append(submit);
@@ -1555,7 +1615,9 @@ function renderReporterJobAgreement(application) {
           agreement_version_id: agreement.id,
           sha256: agreement.sha256,
           rendered_content: agreement.resolved_content,
-          rendered_sha256: agreement.rendered_sha256
+          rendered_sha256: agreement.rendered_sha256,
+          signer_name: signerName.value.trim(),
+          acceptance_statement: "I have reviewed and accept this Reporter job agreement."
         });
         showMessage("Your Reporter job agreement acceptance was recorded.", true);
         await loadReporterDesk();
@@ -1601,19 +1663,67 @@ function renderStatus() {
         && credential.valid_until >= new Date().toISOString().slice(0, 10)
     );
     const acceptedCurrentJobAgreement = Boolean(reporterJobAgreement?.accepted);
+    const privateDetails = application.private_details || {};
+    const mobileVerified = Boolean(privateDetails.mobile_number
+      && privateDetails.mobile_number === privateDetails.verified_mobile_number
+      && privateDetails.mobile_number_verified_at);
+    const isRejected = application.status === "rejected";
     const stages = [
-      ["Account", true],
-      ["Application", true],
-      ["Review", application.status !== "pending"],
-      ["Reporter job agreement", Boolean(acceptedCurrentJobAgreement)],
-      ["Authority letter", Boolean(activeAuthority)],
-      ["Reporter access", identity.role === "reporter" && application.status === "active"]
+      { label: "Application", state: "complete", detail: "Submitted" },
+      {
+        label: "Review",
+        state: application.status === "pending" ? "current"
+          : application.status === "needs_information" ? "current"
+            : isRejected ? "rejected" : "complete",
+        detail: application.status === "pending" ? "Under review"
+          : application.status === "needs_information" ? "Update needed"
+            : isRejected ? "Not approved" : "Complete"
+      },
+      {
+        label: "Job agreement",
+        state: isRejected ? "not-applicable"
+          : acceptedCurrentJobAgreement ? "complete"
+            : application.status === "approved" ? "current" : "waiting",
+        detail: isRejected ? "Not applicable"
+          : acceptedCurrentJobAgreement ? "Accepted"
+            : application.status === "approved" ? "Your action" : "After approval"
+      },
+      {
+        label: "Mobile check",
+        state: isRejected ? "not-applicable"
+          : mobileVerified ? "complete"
+            : ["approved", "active"].includes(application.status) ? "current" : "waiting",
+        detail: isRejected ? "Not applicable"
+          : mobileVerified ? "Confirmed"
+            : ["approved", "active"].includes(application.status) ? "Admin check" : "After review"
+      },
+      {
+        label: "Authority letter",
+        state: isRejected ? "not-applicable"
+          : activeAuthority ? "complete"
+            : application.status === "approved" && acceptedCurrentJobAgreement && mobileVerified
+              ? "current"
+              : application.status === "active" ? "current" : "waiting",
+        detail: isRejected ? "Not applicable"
+          : activeAuthority ? "Valid"
+            : application.status === "approved" && acceptedCurrentJobAgreement && mobileVerified
+              ? "Admin issues letter"
+              : application.status === "active" ? "Check validity" : "After onboarding"
+      },
+      {
+        label: "Reporter access",
+        state: isRejected ? "not-applicable"
+          : identity.role === "reporter" && application.status === "active" ? "complete"
+            : application.status === "approved" ? "current" : "waiting",
+        detail: isRejected ? "Not applicable"
+          : identity.role === "reporter" && application.status === "active" ? "Active"
+            : application.status === "approved" ? "After letter acceptance" : "After onboarding"
+      }
     ];
     const timeline = element("ol", "reporter-timeline");
-    stages.forEach(([label, complete], index) => {
-      const item = element("li", complete ? "is-complete" : "", label);
-      item.append(element("span", "", complete ? "Complete" : "Next"));
-      if (index === 0) item.querySelector("span").textContent = "Complete";
+    stages.forEach(({ label, state, detail }) => {
+      const item = element("li", `is-${state}`, label);
+      item.append(element("span", "", detail));
       timeline.append(item);
     });
     statusPanel.append(timeline);
@@ -1694,11 +1804,24 @@ function renderStatus() {
         "p",
         "reporter-next-step",
         identity?.role === "subscriber"
-          ? "Your account remains a subscriber until you accept the current Reporter job agreement and acknowledge a valid authority letter issued for your assigned area."
-          : "Your application is approved, but reporter access requires acceptance of the current Reporter job agreement and acknowledgement of a valid authority letter."
+          ? "Your account remains a subscriber until you accept the current Reporter job agreement, an administrator confirms your mobile number, and you acknowledge a valid authority letter issued for your assigned area."
+          : "Your application is approved, but reporter access requires acceptance of the current Reporter job agreement, admin confirmation of your mobile number, and acknowledgement of a valid authority letter."
+      ));
+      statusPanel.append(element(
+        "p",
+        "reporter-card-copy",
+        mobileVerified
+          ? `Your mobile number was confirmed on ${formatDate(privateDetails.mobile_number_verified_at)}.`
+          : "An administrator must confirm your application mobile number before credentials can be issued."
       ));
     } else if (application.status === "active") {
-      statusPanel.append(element("p", "reporter-next-step success", "Your valid authority letter was acknowledged and reporter access is active."));
+      statusPanel.append(element(
+        "p",
+        activeAuthority ? "reporter-next-step success" : "reporter-next-step",
+        activeAuthority
+          ? "Your valid authority letter was acknowledged and reporter access is active."
+          : "Reporter access is active, but no currently valid authority letter was found. Contact an administrator to review your credential."
+      ));
     } else if (application.status === "pending") {
       statusPanel.append(element("p", "reporter-next-step", "No action is needed now. Your account remains a subscriber while your application is reviewed."));
     }
@@ -1784,7 +1907,7 @@ function renderCredentials() {
     );
     if (credential.credential_type === "authority_letter") {
       values.append(
-        dataItem("Service terms version", credential.service_agreement_version),
+        dataItem("Agreement version on record", credential.service_agreement_version),
         dataItem("Authorized by", [
           credential.authorized_signer_name,
           credential.authorized_signer_designation

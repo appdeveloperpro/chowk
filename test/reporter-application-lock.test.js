@@ -43,6 +43,10 @@ const reporterRoleGuardMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0097_guard_reporter_role_activation.sql"),
   "utf8"
 );
+const onboardingIntegrityMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0101_reporter_onboarding_integrity.sql"),
+  "utf8"
+);
 test("reporter positions are assigned by reviewers and submissions cannot overwrite applications", () => {
   assert.match(migration, /if target_type is not null then/);
   assert.match(migration, /reporter_type_id,\s*applicant_details_confirmed/);
@@ -100,6 +104,24 @@ test("review and display use reporter position as the only classification", () =
   assert.doesNotMatch(positionMigration, /set scope_snapshot\s*=/i);
 });
 
+test("reporter application list does not expose the unused legacy location ID", () => {
+  const reporterApplicationsConfig = server.match(
+    /"reporter-applications":\s*\{[\s\S]*?select:\s*"([^"]+)"/
+  );
+  assert.ok(reporterApplicationsConfig);
+  assert.doesNotMatch(reporterApplicationsConfig[1], /(?:^|,)location_id(?:,|$)/);
+});
+
+test("Reporter ID creation and reassignment preserve position-code behavior", () => {
+  assert.match(positionMigration, /alter table public\.reporter_code_counters rename to reporter_position_code_counters/);
+  assert.match(positionMigration, /state_row\.state_code \|\| rto\.rto_code \|\| '-' \|\| reporter_position\.position_code \|\| '-'\s*\|\|\s*lpad\(issued_number::text, 4, '0'\)/);
+  assert.match(positionMigration, /pg_advisory_xact_lock\(pg_catalog\.hashtext\(new_code\)::bigint\)/);
+  assert.match(positionMigration, /position_changed := application_row\.reporter_position_id is distinct from reporter_position\.id/);
+  assert.match(positionMigration, /if current_code is null then/);
+  assert.match(positionMigration, /Reporter position cannot be changed through location reassignment/);
+  assert.match(positionMigration, /credential\.scope_snapshot->>'reporter_type_code'/);
+});
+
 test("approved reporter position is editable only before post-approval agreements or credentials", () => {
   assert.match(adminDashboard, /row\.status === "approved"[\s\S]*?Edit reporter position/);
   assert.match(adminDashboard, /Changing the reporter position generates a new Reporter ID/);
@@ -151,4 +173,37 @@ test("reporter access stays subscriber-only until onboarding agreements and auth
   assert.match(reporterUi, /Retry agreement check/);
   assert.match(reporterUi, /could not be verified:/);
   assert.doesNotMatch(server, /Your service agreement will be issued after application approval/);
+});
+
+test("reporter credentials require the current job agreement and verified application mobile", () => {
+  assert.match(onboardingIntegrityMigration, /job_agreement_accepted := public\.chowk_reporter_staff_role_agreement_is_accepted\(target_user\)/);
+  assert.match(onboardingIntegrityMigration, /approved_application and not job_agreement_accepted/);
+  assert.match(onboardingIntegrityMigration, /approved_application and not public\.chowk_reporter_mobile_is_verified\(target_user\)/);
+  assert.match(onboardingIntegrityMigration, /target_signer_name text/);
+  assert.match(onboardingIntegrityMigration, /target_acceptance_statement text/);
+  assert.match(server, /target_signer_name: body\.signer_name/);
+  assert.match(server, /registration_policy_version: registrationPolicyVersion/);
+  assert.match(server, /acceptance\.rendered_content === renderedContent/);
+  assert.match(server, /acceptance\.rendered_sha256 === renderedHash/);
+  assert.doesNotMatch(server, /reporter_applications\?select=user_id,status,service_agreement_accepted_at/);
+  assert.match(reporterUi, /This is an in-app acknowledgment recorded with your account, not a certified electronic signature/);
+});
+
+test("manual mobile confirmation and failed private-file cleanup have visible admin recovery", () => {
+  assert.match(onboardingIntegrityMigration, /chowk_admin_verify_reporter_mobile/);
+  assert.match(onboardingIntegrityMigration, /new\.mobile_number is distinct from old\.mobile_number/);
+  assert.match(onboardingIntegrityMigration, /chowk_queue_reporter_document_cleanup/);
+  assert.match(onboardingIntegrityMigration, /A document still attached to an application cannot be queued for deletion/);
+  assert.match(onboardingIntegrityMigration, /chowk_admin_record_reporter_document_cleanup_attempt/);
+  assert.match(onboardingIntegrityMigration, /not public\.chowk_reporter_mobile_is_verified\(new\.id\)/);
+  assert.match(server, /chowk_admin_verify_reporter_mobile/);
+  assert.match(server, /chowk_queue_reporter_document_cleanup/);
+  assert.match(server, /chowk_admin_record_reporter_document_cleanup_attempt/);
+  assert.match(adminDashboard, /Confirm applicant mobile number\?/);
+  assert.match(adminDashboard, /Private document cleanup queue/);
+  assert.match(adminDashboard, /Retry deletion/);
+  assert.match(reporterUi, /cleanup\.cleanup_queued/);
+  assert.match(reporterUi, /if \(applicationSubmitted\) \{\s*showMessage\(/);
+  assert.doesNotMatch(reporterUi, /console\.error\("Could not remove a replaced reporter document"/);
+  assert.doesNotMatch(reporterUi, /console\.error\("Could not remove an unsubmitted reporter document"/);
 });

@@ -30,6 +30,7 @@ const categoryIconKeys = new Set([
 const userCookie = "chowk_user_session";
 const adminCookie = "chowk_admin_session";
 const sessionMaxAge = 60 * 60;
+const registrationPolicyVersion = "registration-policy-notice-v1";
 const requestContext = new AsyncLocalStorage();
 const contentTypes = {
   ".css": "text/css; charset=utf-8",
@@ -415,7 +416,7 @@ async function credentialPrintPage(credential, request, token) {
         <p class="authority-alert${credential.status === "active" ? " authority-active" : ""}">${escapeHtml(authorityStatusLabel)}</p>
         <p class="authority-date">Issued: <strong>${issuedDate}</strong></p>
         <p>To whom it may concern,</p>
-        <p>CHOWK NEWSROOM confirms that <strong>${escapeHtml(credential.name || credential.name_snapshot)}</strong>${credential.reporter_code_snapshot ? ` (Reporter ID <strong>${escapeHtml(credential.reporter_code_snapshot)}</strong>)` : ""} is ${escapeHtml(authorityDescription)} to carry out reporting duties on behalf of CHOWK NEWSROOM, subject to the applicable service agreement and the limits below.</p>
+        <p>CHOWK NEWSROOM confirms that <strong>${escapeHtml(credential.name || credential.name_snapshot)}</strong>${credential.reporter_code_snapshot ? ` (Reporter ID <strong>${escapeHtml(credential.reporter_code_snapshot)}</strong>)` : ""} is ${escapeHtml(authorityDescription)} to carry out reporting duties on behalf of CHOWK NEWSROOM, subject to the applicable Reporter job agreement and the limits below.</p>
         <section class="authority-scope">
           <h2>ASSIGNED COVERAGE</h2>
           <dl>
@@ -423,7 +424,7 @@ async function credentialPrintPage(credential, request, token) {
             <dt>District</dt><dd>${escapeHtml(cardDetails.district || "Not recorded")}</dd>
             <dt>State</dt><dd>${escapeHtml(cardDetails.state || scope.state_name || "Not recorded")}</dd>
             <dt>Reporter position</dt><dd>${escapeHtml(scope.reporter_position || scope.reporter_type || scope.reporter_designation || scope.designation || "Reporter")}</dd>
-            <dt>Service agreement</dt><dd>${escapeHtml(credential.service_agreement_version || "Not recorded")}</dd>
+            <dt>Agreement version on record</dt><dd>${escapeHtml(credential.service_agreement_version || "Not recorded")}</dd>
           </dl>
         </section>
         <p>This authority is valid from <strong>${validFrom}</strong> through <strong>${validUntil}</strong>, only while its status is active, and may be withdrawn or superseded by CHOWK NEWSROOM. It is not government accreditation, does not grant police, administrative or legal powers, and does not confer any special privilege.</p>
@@ -1793,6 +1794,7 @@ async function handleAuth(request, response, registration) {
             data: {
               account_type: "subscriber",
               accepted_policies: body.accepted_policies === true,
+              registration_policy_version: registrationPolicyVersion,
               full_name: body.name.trim(),
               phone: body.phone.trim()
             }
@@ -2754,7 +2756,7 @@ async function adminRoute(request, response, requestUrl, session) {
     }
 
     if (pathname === "/api/admin/reporter-credentials" && request.method === "GET") {
-      const [credentials, profiles, applications, organizationProfile] = await Promise.all([
+      const [credentials, profiles, applications, organizationProfile, agreementResult, cleanupQueue] = await Promise.all([
         supabaseRequestAll(
           "/rest/v1/staff_credentials?select=id,user_id,subject_user_id_snapshot,credential_type,reference_code,verification_token,status,name_snapshot,role_snapshot,reporter_code_snapshot,scope_snapshot,issued_by_name_snapshot,issued_by_role_snapshot,issued_at,valid_from,valid_until,authorized_signer_name,authorized_signer_designation,return_address,service_agreement_version_snapshot,avatar_url_snapshot,member_since_snapshot&order=issued_at.desc,id.desc",
           { token }
@@ -2764,15 +2766,23 @@ async function adminRoute(request, response, requestUrl, session) {
           { token }
         ),
         supabaseRequestAll(
-          "/rest/v1/reporter_applications?select=user_id,status,service_agreement_accepted_at&status=in.(approved,active)&order=created_at.desc,id.desc",
+          "/rest/v1/reporter_applications?select=user_id,status&status=in.(approved,active)&order=created_at.desc,id.desc",
           { token }
         ),
         supabaseRequest(
           "/rest/v1/reporter_organization_profile?select=id,legal_name,trade_name,entity_type,registered_address,registration_number,official_email,official_phone,website_url,is_verified,updated_at&limit=1",
           { token }
+        ),
+        supabaseRequest(
+          "/rest/v1/staff_role_agreement_versions?select=id,version,sha256,template_content,terms_snapshot&role=eq.reporter&status=eq.published&order=published_at.desc&limit=1",
+          { token }
+        ),
+        supabaseRequestAll(
+          "/rest/v1/reporter_application_document_cleanup?select=id,owner_user_id,storage_path,reason,status,attempt_count,last_error,requested_at&status=in.(pending,failed)&order=requested_at.asc",
+          { token }
         )
       ]);
-      const failed = [credentials, profiles, applications, organizationProfile]
+      const failed = [credentials, profiles, applications, organizationProfile, agreementResult, cleanupQueue]
         .find((result) => !result.response.ok);
       if (failed) {
         sendJson(response, failed.response.status, {
@@ -2780,24 +2790,90 @@ async function adminRoute(request, response, requestUrl, session) {
         });
         return;
       }
-      const acceptedApplications = new Map(
-        applications.payload.map((application) => [
-          application.user_id,
-          Boolean(application.service_agreement_accepted_at)
-        ])
+      const currentAgreement = agreementResult.payload?.[0];
+      const reporterApplications = new Map(
+        applications.payload.map((application) => [application.user_id, application])
       );
+      const reporterUserIds = [...reporterApplications.keys()];
+      let agreementAcceptances = [];
+      let privateDetails = [];
+      if (reporterUserIds.length) {
+        const userIdChunks = chunksOf(reporterUserIds, 100);
+        const [acceptanceResults, detailsResults] = await Promise.all([
+          currentAgreement
+            ? Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
+              `/rest/v1/staff_role_agreement_acceptances?select=user_id,agreement_version_id,agreement_sha256,rendered_content,rendered_sha256&role=eq.reporter&agreement_version_id=eq.${encodeURIComponent(currentAgreement.id)}&agreement_sha256=eq.${encodeURIComponent(currentAgreement.sha256)}&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
+              { token }
+            )))
+            : Promise.resolve([]),
+          Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
+            `/rest/v1/reporter_application_private_details?select=user_id,mobile_number,verified_mobile_number,mobile_number_verified_at,mobile_number_verified_by&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
+            { token }
+          )))
+        ]);
+        const onboardingFailure = [...acceptanceResults, ...detailsResults]
+          .find((result) => !result.response.ok);
+        if (onboardingFailure) {
+          sendJson(response, onboardingFailure.response.status, {
+            error: apiErrorMessage(onboardingFailure.payload, "Reporter onboarding eligibility could not be verified.")
+          });
+          return;
+        }
+        agreementAcceptances = acceptanceResults.flatMap((result) => result.payload || []);
+        privateDetails = detailsResults.flatMap((result) => result.payload || []);
+      }
+      const profilesById = new Map(profiles.payload.map((profile) => [profile.id, profile]));
+      const acceptancesByUser = new Map();
+      agreementAcceptances.forEach((acceptance) => {
+        const acceptances = acceptancesByUser.get(acceptance.user_id) || [];
+        acceptances.push(acceptance);
+        acceptancesByUser.set(acceptance.user_id, acceptances);
+      });
+      const acceptedReporterIds = new Set();
+      if (currentAgreement) {
+        for (const userId of reporterUserIds) {
+          const profile = profilesById.get(userId);
+          if (!profile) continue;
+          const renderedContent = renderStaffAgreement(
+            currentAgreement.template_content,
+            currentAgreement.terms_snapshot || {},
+            profile,
+            { requested_role: "reporter", staff_role_name: "Reporter" }
+          );
+          const renderedHash = createHash("sha256").update(renderedContent, "utf8").digest("hex");
+          if ((acceptancesByUser.get(userId) || []).some((acceptance) =>
+            acceptance.user_id === userId
+              && acceptance.agreement_version_id === currentAgreement.id
+              && acceptance.agreement_sha256 === currentAgreement.sha256
+              && acceptance.rendered_content === renderedContent
+              && acceptance.rendered_sha256 === renderedHash
+          )) {
+            acceptedReporterIds.add(userId);
+          }
+        }
+      }
+      const verifiedReporterIds = new Set(privateDetails
+        .filter((details) => details.mobile_number
+          && details.mobile_number === details.verified_mobile_number
+          && details.mobile_number_verified_at
+          && details.mobile_number_verified_by)
+        .map((details) => details.user_id));
       const staff = profiles.payload
         .filter((profile) => ["reporter", "moderator", "editor"].includes(profile.role)
-          || acceptedApplications.has(profile.id))
+          || reporterApplications.has(profile.id))
         .map((profile) => {
-          const isApprovedReporter = acceptedApplications.has(profile.id);
-          const hasAcceptedAgreement = acceptedApplications.get(profile.id) === true;
+          const application = reporterApplications.get(profile.id);
+          const isApprovedReporter = Boolean(application);
+          const hasAcceptedAgreement = isApprovedReporter && acceptedReporterIds.has(profile.id);
+          const hasVerifiedMobile = isApprovedReporter && verifiedReporterIds.has(profile.id);
           return {
             ...profile,
             ...(isApprovedReporter ? {
-              onboarding_status: "approved",
-              can_issue_id_card: hasAcceptedAgreement,
-              can_receive_authority_letter: hasAcceptedAgreement
+              onboarding_status: application.status,
+              reporter_agreement_accepted: hasAcceptedAgreement,
+              reporter_mobile_verified: hasVerifiedMobile,
+              can_issue_id_card: hasAcceptedAgreement && hasVerifiedMobile,
+              can_receive_authority_letter: hasAcceptedAgreement && hasVerifiedMobile
             } : {})
           };
         });
@@ -2806,6 +2882,7 @@ async function adminRoute(request, response, requestUrl, session) {
         data: {
           credentials: credentials.payload,
           staff,
+          cleanup_tasks: cleanupQueue.payload || [],
           organization_profile: organizationProfile.payload?.[0] || null
         }
       });
@@ -4533,7 +4610,7 @@ async function adminRoute(request, response, requestUrl, session) {
       || pathname.startsWith("/api/admin/reporter-agreements/")
     ) {
       sendJson(response, 410, {
-        error: "Application agreements are no longer used. Create and publish a personalized service agreement for approved reporters."
+        error: "Application agreements are no longer used. Publish the current Reporter job agreement for approved applicants."
       });
       return;
     }
@@ -4596,7 +4673,7 @@ async function adminRoute(request, response, requestUrl, session) {
       },
       "reporter-applications": {
         table: "reporter_applications",
-        select: "id,user_id,location_id,state_id,rto_office_id,reporter_position_id,service_agreement_issue_id,applicant_details_confirmed,status,review_note,review_requests,reviewed_by,reviewed_at,company_signer_name,company_signer_designation,company_signature_accepted,company_signed_at,company_signature_statement,created_at,user:profiles!reporter_applications_user_id_fkey(id,email,full_name,phone),state:states(state_name,state_code),rto:rto_offices(rto_code,city_name),reporter_position:reporter_positions(id,name,position_code)",
+        select: "id,user_id,state_id,rto_office_id,reporter_position_id,service_agreement_issue_id,applicant_details_confirmed,status,review_note,review_requests,reviewed_by,reviewed_at,company_signer_name,company_signer_designation,company_signature_accepted,company_signed_at,company_signature_statement,created_at,user:profiles!reporter_applications_user_id_fkey(id,email,full_name,phone),state:states(state_name,state_code),rto:rto_offices(rto_code,city_name),reporter_position:reporter_positions(id,name,position_code)",
         order: "created_at.desc"
       },
       "live-streams": {
@@ -4983,6 +5060,82 @@ async function adminRoute(request, response, requestUrl, session) {
       return;
     }
 
+    const cleanupRetry = pathname.match(
+      /^\/api\/admin\/reporter-document-cleanup\/([1-9]\d*)\/retry$/
+    );
+    if (cleanupRetry && request.method === "POST") {
+      const cleanupId = Number(cleanupRetry[1]);
+      if (!Number.isSafeInteger(cleanupId) || cleanupId < 1) {
+        sendJson(response, 400, { error: "Choose a valid document cleanup task." });
+        return;
+      }
+      const itemResult = await supabaseRequest(
+        `/rest/v1/reporter_application_document_cleanup?select=id,owner_user_id,storage_path,status&id=eq.${cleanupId}&limit=1`,
+        { token }
+      );
+      if (!itemResult.response.ok) {
+        sendJson(response, itemResult.response.status, {
+          error: apiErrorMessage(itemResult.payload, "The cleanup task could not be loaded.")
+        });
+        return;
+      }
+      const item = itemResult.payload?.[0];
+      if (!item || item.status === "completed") {
+        sendJson(response, 404, { error: "This document cleanup task is no longer pending." });
+        return;
+      }
+      const attachedDocument = await supabaseRequest(
+        `/rest/v1/reporter_application_documents?select=id&storage_path=eq.${encodeURIComponent(item.storage_path)}&limit=1`,
+        { token }
+      );
+      if (!attachedDocument.response.ok) {
+        sendJson(response, attachedDocument.response.status, {
+          error: apiErrorMessage(attachedDocument.payload, "The document attachment could not be checked.")
+        });
+        return;
+      }
+      let cleanupError = "";
+      try {
+        if (attachedDocument.payload?.length) {
+          throw new Error("This file is now attached to an application and cannot be deleted.");
+        }
+        await removeReporterApplicationDocument(
+          item.storage_path,
+          item.owner_user_id,
+          token,
+          { allowMissing: true }
+        );
+      } catch (error) {
+        cleanupError = error.message || "Storage deletion failed.";
+      }
+      const recorded = await supabaseRequest(
+        "/rest/v1/rpc/chowk_admin_record_reporter_document_cleanup_attempt",
+        {
+          method: "POST",
+          token,
+          body: {
+            target_cleanup_id: cleanupId,
+            target_succeeded: !cleanupError,
+            target_error: cleanupError
+          }
+        }
+      );
+      if (!recorded.response.ok) {
+        sendJson(response, recorded.response.status, {
+          error: cleanupError
+            ? `${cleanupError} The failed retry could not be recorded.`
+            : "The file was removed, but the cleanup result could not be recorded."
+        });
+        return;
+      }
+      if (cleanupError) {
+        sendJson(response, 502, { error: cleanupError });
+        return;
+      }
+      sendJson(response, 200, { success: true });
+      return;
+    }
+
     const applicationDelete = pathname.match(/^\/api\/admin\/reporter-applications\/(\d+)$/);
     if (applicationDelete && request.method === "DELETE") {
       const applicationId = Number(applicationDelete[1]);
@@ -5011,12 +5164,30 @@ async function adminRoute(request, response, requestUrl, session) {
         ? deletedApplication.agreement_document_paths
         : [];
       const cleanupErrors = [];
+      let queuedDocumentCount = 0;
       for (const objectPath of applicationPaths) {
         try {
           await removeReporterApplicationDocument(objectPath, userId, token, { allowMissing: true });
         } catch (error) {
-          console.error(`Could not remove a private document for deleted reporter application ${applicationId}:`, error.message);
-          cleanupErrors.push(error);
+          const queued = await supabaseRequest(
+            "/rest/v1/rpc/chowk_queue_reporter_document_cleanup",
+            {
+              method: "POST",
+              token,
+              body: {
+                target_user: userId,
+                target_path: objectPath,
+                target_reason: "application_deleted",
+                target_error: error.message
+              }
+            }
+          );
+          if (queued.response.ok) {
+            queuedDocumentCount += 1;
+          } else {
+            console.error(`Could not queue a private document for deleted reporter application ${applicationId}:`, queued.payload);
+            cleanupErrors.push(error);
+          }
         }
       }
       for (const objectPath of agreementPaths) {
@@ -5035,11 +5206,17 @@ async function adminRoute(request, response, requestUrl, session) {
         sendJson(response, 207, {
           success: false,
           application_deleted: true,
+          cleanup_queued_count: queuedDocumentCount,
           cleanup_warning: "The application was deleted, but one or more private files could not be removed from storage. Contact support for cleanup."
         });
         return;
       }
-      sendJson(response, 200, { success: true });
+      sendJson(response, 200, {
+        success: true,
+        ...(queuedDocumentCount ? {
+          cleanup_warning: `${queuedDocumentCount} private document(s) could not be removed immediately and are queued for retry.`
+        } : {})
+      });
       return;
     }
 
@@ -5112,7 +5289,7 @@ async function adminRoute(request, response, requestUrl, session) {
       const applicationId = applicationPrivateDetails[1];
       const [details, documents] = await Promise.all([
         supabaseRequest(
-          `/rest/v1/reporter_application_private_details?select=mobile_number,date_of_birth,age_at_application,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,coverage_area:locations!reporter_application_private_details_coverage_area_id_fkey(name),experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${applicationId}&limit=1`,
+          `/rest/v1/reporter_application_private_details?select=mobile_number,verified_mobile_number,mobile_number_verified_at,mobile_number_verified_by,date_of_birth,age_at_application,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,coverage_area:locations!reporter_application_private_details_coverage_area_id_fkey(name),experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${applicationId}&limit=1`,
           { token }
         ),
         supabaseRequest(
@@ -5136,6 +5313,25 @@ async function adminRoute(request, response, requestUrl, session) {
         success: true,
         data: { details: details.payload?.[0] || null, documents: signedDocuments }
       });
+      return;
+    }
+
+    const mobileVerification = pathname.match(
+      /^\/api\/admin\/reporter-applications\/(\d+)\/verify-mobile$/
+    );
+    if (mobileVerification && request.method === "POST") {
+      const applicationId = Number(mobileVerification[1]);
+      if (!Number.isSafeInteger(applicationId) || applicationId < 1) {
+        sendJson(response, 400, { error: "Choose a valid reporter application." });
+        return;
+      }
+      const result = await supabaseRequest(
+        "/rest/v1/rpc/chowk_admin_verify_reporter_mobile",
+        { method: "POST", token, body: { target_application: applicationId } }
+      );
+      sendJson(response, result.response.status, result.response.ok
+        ? { success: true }
+        : { error: apiErrorMessage(result.payload, "The applicant's mobile number could not be verified.") });
       return;
     }
 
@@ -7496,7 +7692,7 @@ const server = http.createServer((request, response) => {
             if (applicationId) {
               const [privateDetails, documents, reviewRequests] = await Promise.all([
                 supabaseRequest(
-                  `/rest/v1/reporter_application_private_details?select=mobile_number,date_of_birth,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${encodeURIComponent(applicationId)}&limit=1`,
+                  `/rest/v1/reporter_application_private_details?select=mobile_number,verified_mobile_number,mobile_number_verified_at,date_of_birth,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${encodeURIComponent(applicationId)}&limit=1`,
                   { token: session.token }
                 ),
                 supabaseRequest(
@@ -7705,7 +7901,45 @@ const server = http.createServer((request, response) => {
           }
           if (requestUrl.pathname === "/api/reporter/application-documents" && request.method === "DELETE") {
             const body = await readJsonBody(request);
-            await removeReporterApplicationDocument(body.storage_path, session.identity.id, session.token);
+            if (typeof body.storage_path !== "string"
+                || !body.storage_path.startsWith(`applications/${session.identity.id}/`)
+                || !/^applications\/[0-9a-f-]{36}\/(profile_photo|masked_aadhaar|aadhaar_front|aadhaar_back|pan_card|bank_proof)\/[0-9a-f-]{36}\.(jpg|png|pdf)$/.test(body.storage_path)) {
+              sendJson(response, 400, { error: "The reporter application document reference is invalid." });
+              return;
+            }
+            const cleanupReason = ["replaced_document", "submission_failed", "upload_abandoned"]
+              .includes(body.reason)
+              ? body.reason
+              : "upload_abandoned";
+            try {
+              await removeReporterApplicationDocument(body.storage_path, session.identity.id, session.token);
+            } catch (error) {
+              const queued = await supabaseRequest(
+                "/rest/v1/rpc/chowk_queue_reporter_document_cleanup",
+                {
+                  method: "POST",
+                  token: session.token,
+                  body: {
+                    target_user: session.identity.id,
+                    target_path: body.storage_path,
+                    target_reason: cleanupReason,
+                    target_error: error.message
+                  }
+                }
+              );
+              if (!queued.response.ok) {
+                sendJson(response, 502, {
+                  error: `${error.message} The failed deletion could not be added to the cleanup queue.`
+                });
+                return;
+              }
+              sendJson(response, 202, {
+                success: true,
+                cleanup_queued: true,
+                message: "The document is no longer attached and has been queued for secure cleanup."
+              });
+              return;
+            }
             sendJson(response, 200, { success: true });
             return;
           }
@@ -7844,6 +8078,10 @@ const server = http.createServer((request, response) => {
                 || typeof body.sha256 !== "string"
                 || typeof body.rendered_content !== "string"
                 || typeof body.rendered_sha256 !== "string"
+                || typeof body.signer_name !== "string"
+                || body.signer_name.trim().length < 2
+                || body.signer_name.trim().length > 120
+                || body.acceptance_statement !== "I have reviewed and accept this Reporter job agreement."
                 || createHash("sha256").update(body.rendered_content, "utf8").digest("hex") !== body.rendered_sha256) {
               sendJson(response, 400, { error: "Review the current Reporter agreement before accepting it." });
               return;
@@ -7855,7 +8093,9 @@ const server = http.createServer((request, response) => {
                 target_version: body.agreement_version_id,
                 target_sha256: body.sha256,
                 target_rendered_content: body.rendered_content,
-                target_rendered_sha256: body.rendered_sha256
+                target_rendered_sha256: body.rendered_sha256,
+                target_signer_name: body.signer_name,
+                target_acceptance_statement: body.acceptance_statement
               }
             });
             sendJson(response, accepted.response.status, accepted.response.ok

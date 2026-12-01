@@ -384,6 +384,21 @@
   color: #27334a;
 }
 
+.reporter-timeline li.is-current {
+  border-color: #ed6b2e;
+  color: #27334a;
+}
+
+.reporter-timeline li.is-rejected {
+  border-color: #bd4d4d;
+  color: #8d2929;
+}
+
+.reporter-timeline li.is-not-applicable {
+  color: #8993a4;
+  opacity: 0.72;
+}
+
 .reporter-timeline li span {
   color: #8993a4;
   font-size: 9px;

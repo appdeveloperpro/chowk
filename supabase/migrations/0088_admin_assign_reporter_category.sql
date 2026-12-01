@@ -82,7 +82,7 @@ begin
 end;
 $$;
 
-revoke all on function public.chow_submit_reporter_application(
+revoke all on function public.chowk_submit_reporter_application(
   bigint, bigint, bigint, text, text, text, text, boolean
 ) from public, anon, authenticated;
 

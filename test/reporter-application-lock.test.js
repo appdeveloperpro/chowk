@@ -9,6 +9,10 @@ const migration = fs.readFileSync(
 );
 const server = fs.readFileSync(path.join(__dirname, "../src/server.js"), "utf8");
 const reporterUi = fs.readFileSync(path.join(__dirname, "../public/reporter.js"), "utf8");
+const categoryMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0088_admin_assign_reporter_category.sql"),
+  "utf8"
+);
 
 test("reporter categories are assigned by reviewers and new submissions cannot overwrite applications", () => {
   assert.match(migration, /if target_type is not null then/);
@@ -16,6 +20,8 @@ test("reporter categories are assigned by reviewers and new submissions cannot o
   assert.match(migration, /target_rto,\s*null,\s*true,/);
   assert.match(migration, /on conflict \(user_id\) do nothing/);
   assert.doesNotMatch(migration, /on conflict \(user_id\) do update/);
+  assert.match(categoryMigration, /revoke all on function public\.chowk_submit_reporter_application\(/);
+  assert.doesNotMatch(categoryMigration, /revoke all on function public\.chow_submit_reporter_application\(/);
 });
 
 test("only administrator-requested updates can edit or replace application data", () => {

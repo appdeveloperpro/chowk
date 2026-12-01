@@ -18,6 +18,10 @@ const ambiguityMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0095_fix_reporter_review_item_ambiguity.sql"),
   "utf8"
 );
+const scopedReviewMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0081_reporter_scoped_review.sql"),
+  "utf8"
+);
 const designationMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0096_unify_reporter_category_and_designation.sql"),
   "utf8"
@@ -47,7 +51,12 @@ test("only administrator-requested updates can edit or replace application data"
 });
 
 test("review request de-duplication avoids the PL/pgSQL item variable ambiguity", () => {
+  const oldValidationPattern = /\s*select\s+1\s+from\s+jsonb_array_elements\s*\(\s*requested_fields\s*\)\s+as\s+request\s*\(\s*item\s*\)\s+group\s+by\s+item\s*->\s*>\s*'field'\s+having\s+count\(\*\)\s*>\s*1/i;
   assert.match(ambiguityMigration, /chowk_admin_review_reporter_application_scoped\(bigint,text,text,text,text,boolean,jsonb,bigint\)/);
+  assert.match(scopedReviewMigration, /as request\(item\)[\s\S]*?group by item ->> 'field' having count\(\*\) > 1/);
+  assert.match(scopedReviewMigration, oldValidationPattern);
+  assert.match(ambiguityMigration, /old_pattern constant text/);
+  assert.match(ambiguityMigration, /regexp_replace/);
   assert.match(ambiguityMigration, /as request_value\(value\)/);
   assert.match(ambiguityMigration, /group by request_value\.value ->> 'field'/);
   assert.match(ambiguityMigration, /Could not find the ambiguous review-request validation/);

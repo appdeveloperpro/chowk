@@ -55,11 +55,13 @@ test("review request de-duplication avoids the PL/pgSQL item variable ambiguity"
   assert.match(ambiguityMigration, /chowk_admin_review_reporter_application_scoped\(bigint,text,text,text,text,boolean,jsonb,bigint\)/);
   assert.match(scopedReviewMigration, /as request\(item\)[\s\S]*?group by item ->> 'field' having count\(\*\) > 1/);
   assert.match(scopedReviewMigration, oldValidationPattern);
-  assert.match(ambiguityMigration, /old_pattern constant text/);
+  assert.match(ambiguityMigration, /old_alias_pattern constant text/);
+  assert.match(ambiguityMigration, /old_group_pattern constant text/);
   assert.match(ambiguityMigration, /regexp_replace/);
   assert.match(ambiguityMigration, /as request_value\(value\)/);
   assert.match(ambiguityMigration, /group by request_value\.value ->> 'field'/);
-  assert.match(ambiguityMigration, /Could not find the ambiguous review-request validation/);
+  assert.match(ambiguityMigration, /Could not find the reporter review request alias to repair/);
+  assert.match(ambiguityMigration, /Could not find the reporter review request grouping to repair/);
 });
 
 test("one reviewer designation selects its linked reporter ID category", () => {
@@ -70,7 +72,8 @@ test("one reviewer designation selects its linked reporter ID category", () => {
   assert.match(designationMigration, /add column if not exists reporter_type_id bigint/);
   assert.match(designationMigration, /set reporter_type_id = reporter_type\.id/);
   assert.match(designationMigration, /set reporter_type_id = mapped_reporter_type/);
-  assert.match(reviewDialog, /"Reporter designation"/);
+  assert.match(reviewDialog, /"Reporter type \/ designation"/);
+  assert.match(reviewDialog, /item\.reporter_type\?\.name/);
   assert.doesNotMatch(reviewDialog, /"Reporting category"|reporter_type_id/);
   assert.match(server, /target_type: null/);
 });

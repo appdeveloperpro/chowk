@@ -301,7 +301,7 @@ const modules = {
     formFields: [
       { name: "name", label: "Reporter designation", type: "text", minLength: 2, maxLength: 80 },
       { name: "designation_code", label: "Designation code (exactly 2 digits)", type: "text", minLength: 2, maxLength: 2, pattern: "[0-9]{2}" },
-      { name: "reporter_type_id", label: "Reporter ID category", type: "select" },
+      { name: "reporter_type_id", label: "Reporter type", type: "select" },
       { name: "description", label: "Description", type: "textarea", required: false, maxLength: 300 },
       { name: "is_active", label: "Active", type: "checkbox" }
     ]
@@ -1939,7 +1939,7 @@ function renderReporterSetup(root, data) {
   const rows = designations.map((designation) => ({
     name: designation.name,
     designation_code: designation.designation_code,
-    reporter_id_category: designation.reporter_type?.name || "Unmapped",
+    reporter_type: designation.reporter_type?.name || "Unmapped",
     description: designation.description || "—",
     is_active: designation.is_active,
     _reporter_type_id: designation.reporter_type_id,
@@ -6352,7 +6352,7 @@ async function openReporterReviewDialog(application, refresh) {
     const requestControls = [];
     openFormDialog(
       "Review reporter application",
-      "Review the applicant's details and documents together. If no changes are needed, choose one reporter designation; its linked reporter ID category is assigned automatically. Choose Request more information only when you select at least one field and explain the required update.",
+      "Review the applicant's details and documents together. If no changes are needed, choose one reporter type and designation combination; the reporter type is assigned automatically. Choose Request more information only when you select at least one field and explain the required update.",
       (form) => {
         const decisionLabel = makeElement("label", "admin-form-field");
         decisionLabel.append(makeElement("span", "", "Decision"));
@@ -6371,9 +6371,9 @@ async function openReporterReviewDialog(application, refresh) {
         const designationSelect = appendReporterSelect(
           designationField,
           "designation_id",
-          "Reporter designation",
+          "Reporter type / designation",
           designations,
-          (item) => `${item.name} · Code ${item.designation_code}`
+          (item) => `${item.reporter_type?.name || "Reporter type unavailable"} · ${item.name} · Designation code ${item.designation_code}`
         );
         const currentDesignationId = String(
           application.reporter_designation_id || application.reporter_designation?.id || ""
@@ -6387,7 +6387,7 @@ async function openReporterReviewDialog(application, refresh) {
           "p",
           "admin-dialog-help",
           designations.length
-            ? "Choose one reporter designation. Its linked reporter ID category is assigned automatically."
+            ? "Choose one reporter type and designation combination. The reporter type determines the reporter ID category; the designation records the reporter's position."
             : "Map an active reporter designation to an active reporter ID category in Reporter setup before approving applications."
         ));
 

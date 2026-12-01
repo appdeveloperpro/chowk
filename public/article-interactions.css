@@ -1,0 +1,203 @@
+.article-interactions {
+  display: grid;
+  gap: 16px;
+  margin-top: 32px;
+  padding-top: 22px;
+  border-top: 1px solid #e8dfd3;
+}
+
+.article-interaction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.article-interaction-button,
+.article-interaction-submit {
+  min-height: 40px;
+  padding: 9px 14px;
+  border: 1px solid #ded5c9;
+  border-radius: 8px;
+  background: #fff;
+  color: #26344a;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.article-interaction-button:hover {
+  border-color: #b94a28;
+  color: #9a3f1f;
+}
+
+.article-interaction-button:focus-visible,
+.article-interaction-submit:focus-visible,
+.article-comment-form textarea:focus-visible,
+.article-report-form textarea:focus-visible,
+.article-report-form input:focus-visible,
+.article-report-form select:focus-visible {
+  outline: 3px solid var(--orange);
+  outline-offset: 2px;
+}
+
+.article-interaction-button:disabled,
+.article-interaction-submit:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.article-report-button {
+  margin-left: auto;
+  color: #9a3f1f;
+}
+
+.article-interaction-status {
+  min-height: 20px;
+  margin: 0;
+  color: #526176;
+  font-size: 13px;
+}
+
+.article-interaction-status.is-error {
+  color: #9a2424;
+}
+
+.article-interaction-status a {
+  color: #9a3f1f;
+  font-weight: 700;
+}
+
+.article-comments-heading {
+  margin: 4px 0 0;
+  color: #18253d;
+  font-family: var(--serif);
+  font-size: 21px;
+}
+
+.article-comments {
+  display: grid;
+  gap: 12px;
+}
+
+.article-comment {
+  padding: 12px 14px;
+  border: 1px solid #eee6dc;
+  border-radius: 9px;
+  background: #fffdf9;
+}
+
+.article-comment-byline,
+.article-comment-content,
+.article-comments-empty,
+.article-report-context {
+  margin: 0;
+}
+
+.article-comment-byline {
+  color: #776d61;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.article-comment-content {
+  margin-top: 6px;
+  color: #26344a;
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.article-comments-empty {
+  color: #776d61;
+  font-size: 13px;
+}
+
+.article-comments-note {
+  margin: -10px 0 0;
+  color: #776d61;
+  font-size: 12px;
+}
+
+.article-comment-form,
+.article-report-form {
+  display: grid;
+  gap: 12px;
+}
+
+.article-comment-form label,
+.article-report-form label {
+  display: grid;
+  gap: 6px;
+  color: #354258;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.article-comment-form textarea,
+.article-report-form textarea,
+.article-report-form input,
+.article-report-form select {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 11px;
+  border: 1px solid #dfe4ec;
+  border-radius: 7px;
+  background: #fff;
+  color: #18253d;
+  font: inherit;
+  font-size: 14px;
+}
+
+.article-comment-form textarea,
+.article-report-form textarea {
+  resize: vertical;
+}
+
+.article-report-form {
+  padding: 18px;
+  border: 1px solid #eadfd1;
+  border-radius: 11px;
+  background: #fffaf3;
+}
+
+.article-report-form[hidden] {
+  display: none;
+}
+
+.article-report-context {
+  color: #776d61;
+  font-size: 13px;
+}
+
+.article-report-account {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.article-report-form input[readonly] {
+  background: #f5f2ed;
+}
+
+.article-interaction-submit {
+  justify-self: start;
+  border-color: #9a3f1f;
+  background: #9a3f1f;
+  color: #fff;
+}
+
+.article-interaction-submit:hover {
+  background: #7f3319;
+}
+
+@media (max-width: 640px) {
+  .article-report-button {
+    margin-left: 0;
+  }
+
+  .article-report-account {
+    grid-template-columns: 1fr;
+  }
+}

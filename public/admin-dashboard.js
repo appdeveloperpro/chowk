@@ -5740,6 +5740,13 @@ function addRowActions(container, row, section) {
   }
 
   if (section === "reports") {
+    if (row.attachment_path) {
+      rowButton(container, "View proof", () => {
+        const proofWindow = window.open(proxyUrl(`admin/reports/${id}/attachment`), "_blank");
+        if (proofWindow) proofWindow.opener = null;
+        else void showAdminMessage("Proof window blocked", "Allow pop-ups to view the attached proof.");
+      });
+    }
     if (row.status === "open") {
       rowButton(container, "Resolve", () =>
         void runAction(() => apiRequest(`admin/reports/${id}`, "PATCH", { status: "resolved" }), refresh)

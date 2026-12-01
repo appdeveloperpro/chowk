@@ -15,6 +15,7 @@ const {
 } = require("./reporter-agreement");
 const validateHeadline = require("../public/headline-validation");
 const { validateAssetRegistration, validateAssetMetadataChanges } = require("./newsroom-assets");
+const { decodeArticleReportProof, validateArticleReport } = require("./article-report-validation");
 
 const host = process.env.HOST || "0.0.0.0";
 const port = Number(process.env.PORT) || 3000;
@@ -1507,6 +1508,36 @@ async function signedReporterApplicationDocumentUrl(objectPath, token) {
   return `${url}/storage/v1${payload.signedURL.startsWith("/") ? "" : "/"}${payload.signedURL}`;
 }
 
+async function signedArticleReportAttachmentUrl(objectPath, token) {
+  if (typeof objectPath !== "string"
+      || !/^reports\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/i.test(objectPath)) {
+    throw Object.assign(new Error("The article report attachment reference is invalid."), { statusCode: 400 });
+  }
+  const { url, key } = supabaseConfig();
+  const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
+  const result = await fetch(`${url}/storage/v1/object/sign/chowk-article-reports/${encodedPath}`, {
+    method: "POST",
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ expiresIn: 300 }),
+    signal: AbortSignal.timeout(apiTimeoutMs),
+    cache: "no-store"
+  });
+  const payload = await result.json().catch(() => ({}));
+  if (!result.ok || typeof payload.signedURL !== "string") {
+    throw Object.assign(
+      new Error(apiErrorMessage(payload, "The report attachment could not be authorized.")),
+      { statusCode: result.status }
+    );
+  }
+  return /^https?:\/\//i.test(payload.signedURL)
+    ? payload.signedURL
+    : `${url}/storage/v1${payload.signedURL.startsWith("/") ? "" : "/"}${payload.signedURL}`;
+}
+
 async function removeReporterApplicationDocument(objectPath, userId, token, { allowMissing = false } = {}) {
   if (typeof objectPath !== "string"
       || !objectPath.startsWith(`applications/${userId}/`)
@@ -1932,6 +1963,221 @@ async function publicArticle(response, slug) {
     console.error("Supabase article detail request failed:", error.message);
     sendJson(response, 503, { error: "Story service is unavailable. Check Supabase configuration and schema." });
   }
+}
+
+async function articleReaderRoute(request, response, requestUrl, userSession) {
+  const profileRoute = requestUrl.pathname === "/api/reader/profile";
+  if (profileRoute) {
+    if (request.method !== "GET") {
+      sendJson(response, 405, { error: "Method not allowed." });
+      return;
+    }
+    const session = await requireUser(request, response);
+    if (!session) return;
+    const profile = await supabaseRequest(
+      `/rest/v1/profiles?select=full_name,email,phone&id=eq.${encodeURIComponent(session.identity.id)}&limit=1`,
+      { token: session.token }
+    );
+    if (!profile.response.ok || !profile.payload?.[0]) {
+      sendJson(response, profile.response.ok ? 404 : profile.response.status, {
+        error: apiErrorMessage(profile.payload, "Your account details could not be loaded.")
+      });
+      return;
+    }
+    sendJson(response, 200, {
+      success: true,
+      data: {
+        name: profile.payload[0].full_name || session.identity.name || "",
+        email: profile.payload[0].email || session.identity.email || "",
+        phone: profile.payload[0].phone || ""
+      }
+    });
+    return;
+  }
+
+  const match = requestUrl.pathname.match(/^\/api\/articles\/(\d+)\/(feedback|like|comments|reports)$/);
+  if (!match) {
+    sendJson(response, 404, { error: "Article interaction route not found." });
+    return;
+  }
+  const articleId = Number(match[1]);
+  const action = match[2];
+  if (!Number.isSafeInteger(articleId) || articleId < 1) {
+    sendJson(response, 400, { error: "Choose a valid article." });
+    return;
+  }
+
+  if (request.method === "GET" && action === "feedback") {
+    const session = userSession || null;
+    const result = await supabaseRequest("/rest/v1/rpc/chowk_article_feedback", {
+      method: "POST",
+      ...(session ? { token: session.token } : {}),
+      body: { target_article: articleId }
+    });
+    sendJson(response, result.response.status, result.response.ok
+      ? { success: true, data: result.payload }
+      : { error: apiErrorMessage(result.payload, "Article feedback could not be loaded.") });
+    return;
+  }
+
+  const allowedMethod = action === "like"
+    ? ["PUT", "DELETE"].includes(request.method)
+    : request.method === "POST";
+  if (!allowedMethod) {
+    sendJson(response, 405, { error: "Method not allowed." });
+    return;
+  }
+  if (!isSameOrigin(request)) {
+    sendJson(response, 403, { error: "Cross-origin request rejected." });
+    return;
+  }
+  const session = await requireUser(request, response);
+  if (!session) return;
+
+  const article = await supabaseRequest(
+    `/rest/v1/articles?select=id&status=eq.published&published_at=lte.${encodeURIComponent(new Date().toISOString())}&id=eq.${articleId}&limit=1`
+  );
+  if (!article.response.ok || !article.payload?.[0]) {
+    sendJson(response, article.response.ok ? 404 : article.response.status, {
+      error: apiErrorMessage(article.payload, "Published article not found.")
+    });
+    return;
+  }
+
+  if (action === "like") {
+    const result = await supabaseRequest("/rest/v1/rpc/chowk_set_article_like", {
+      method: "POST",
+      token: session.token,
+      body: { target_article: articleId, target_liked: request.method === "PUT" }
+    });
+    if (!result.response.ok) {
+      sendJson(response, result.response.status, {
+        error: apiErrorMessage(result.payload, "Your like could not be saved.")
+      });
+      return;
+    }
+    sendJson(response, 200, { success: true, data: result.payload });
+    return;
+  } else if (action === "comments") {
+    const body = await readJsonBody(request, 16 * 1024);
+    if (typeof body.content !== "string"
+        || body.content.trim().length < 1
+        || body.content.trim().length > 2000) {
+      sendJson(response, 400, { error: "Comments must contain between 1 and 2,000 characters." });
+      return;
+    }
+    const result = await supabaseRequest("/rest/v1/comments", {
+      method: "POST",
+      token: session.token,
+      prefer: "return=representation",
+      body: {
+        article_id: articleId,
+        user_id: session.identity.id,
+        content: body.content.trim(),
+        is_approved: false
+      }
+    });
+    if (!result.response.ok) {
+      sendJson(response, result.response.status, {
+        error: apiErrorMessage(result.payload, "Your comment could not be submitted.")
+      });
+      return;
+    }
+    sendJson(response, 201, { success: true, message: "Your comment was submitted for review." });
+    return;
+  } else if (action === "reports") {
+    let body;
+    try {
+      body = await readJsonBody(request, 8 * 1024 * 1024);
+    } catch (error) {
+      sendJson(response, error.statusCode || 400, { error: error.message });
+      return;
+    }
+    const reportFields = validateArticleReport(body.reason, body.details);
+    if (reportFields.error) {
+      sendJson(response, 400, { error: reportFields.error });
+      return;
+    }
+
+    const reporterProfile = await supabaseRequest(
+      `/rest/v1/profiles?select=full_name,email,phone&id=eq.${encodeURIComponent(session.identity.id)}&limit=1`,
+      { token: session.token }
+    );
+    if (!reporterProfile.response.ok || !reporterProfile.payload?.[0]) {
+      sendJson(response, reporterProfile.response.ok ? 404 : reporterProfile.response.status, {
+        error: apiErrorMessage(reporterProfile.payload, "Your account details could not be loaded.")
+      });
+      return;
+    }
+
+    let attachmentPath = null;
+    if (body.attachment !== undefined && body.attachment !== null) {
+      const proof = decodeArticleReportProof(body.attachment);
+      if (proof.error) {
+        sendJson(response, 400, { error: proof.error });
+        return;
+      }
+      const { contentType, extension, file } = proof.attachment;
+      attachmentPath = `reports/${session.identity.id}/${randomUUID()}.${extension}`;
+      const { url, key } = supabaseConfig();
+      const encodedPath = attachmentPath.split("/").map(encodeURIComponent).join("/");
+      const upload = await fetch(`${url}/storage/v1/object/chowk-article-reports/${encodedPath}`, {
+        method: "POST",
+        headers: {
+          apikey: key,
+          Authorization: `Bearer ${session.token}`,
+          "Content-Type": contentType,
+          "x-upsert": "false"
+        },
+        body: file,
+        signal: AbortSignal.timeout(apiTimeoutMs),
+        cache: "no-store"
+      });
+      const uploadPayload = await upload.json().catch(() => ({}));
+      if (!upload.ok) {
+        sendJson(response, upload.status, {
+          error: apiErrorMessage(uploadPayload, "The proof file could not be uploaded.")
+        });
+        return;
+      }
+    }
+
+    const result = await supabaseRequest("/rest/v1/article_reports", {
+      method: "POST",
+      token: session.token,
+      prefer: "return=representation",
+      body: {
+        article_id: articleId,
+        reporter_id: session.identity.id,
+        reporter_name: reporterProfile.payload[0].full_name || session.identity.name || "",
+        reporter_email: reporterProfile.payload[0].email || session.identity.email || "",
+        reporter_phone: reporterProfile.payload[0].phone || "",
+        reason: reportFields.reason,
+        details: reportFields.details,
+        ...(attachmentPath ? { attachment_path: attachmentPath } : {})
+      }
+    });
+    if (!result.response.ok) {
+      if (attachmentPath) {
+        const { url, key } = supabaseConfig();
+        const encodedPath = attachmentPath.split("/").map(encodeURIComponent).join("/");
+        const removal = await fetch(`${url}/storage/v1/object/chowk-article-reports/${encodedPath}`, {
+          method: "DELETE",
+          headers: { apikey: key, Authorization: `Bearer ${session.token}` },
+          signal: AbortSignal.timeout(apiTimeoutMs),
+          cache: "no-store"
+        });
+        if (!removal.ok) console.error("Could not remove an unlinked article report attachment.");
+      }
+      sendJson(response, result.response.status, {
+        error: apiErrorMessage(result.payload, "Your report could not be submitted.")
+      });
+      return;
+    }
+    sendJson(response, 201, { success: true, message: "Your report was submitted to our moderation team." });
+    return;
+  }
+
 }
 
 async function publicContributor(response, slug) {
@@ -4368,7 +4614,7 @@ async function adminRoute(request, response, requestUrl, session) {
       },
       reports: {
         table: "article_reports",
-        select: "id,article_id,reporter_id,reason,details,status,reviewed_by,reviewed_at,created_at",
+        select: "id,article_id,reporter_id,reporter_name,reporter_email,reporter_phone,reason,details,attachment_path,status,reviewed_by,reviewed_at,created_at",
         order: "created_at.desc",
         fields: ["status"]
       },
@@ -4545,6 +4791,24 @@ async function adminRoute(request, response, requestUrl, session) {
       };
       const pdf = await createReporterAgreementPdf(body.template_content, sampleData, { preview: true });
       sendPdf(response, pdf, "reporter-agreement-admin-preview.pdf");
+      return;
+    }
+
+    const reportAttachmentMatch = pathname.match(/^\/api\/admin\/reports\/(\d+)\/attachment$/);
+    if (reportAttachmentMatch && request.method === "GET") {
+      const report = await supabaseRequest(
+        `/rest/v1/article_reports?select=attachment_path&id=eq.${reportAttachmentMatch[1]}&limit=1`,
+        { token }
+      );
+      if (!report.response.ok || !report.payload?.[0]?.attachment_path) {
+        sendJson(response, report.response.ok ? 404 : report.response.status, {
+          error: apiErrorMessage(report.payload, "The report attachment was not found.")
+        });
+        return;
+      }
+      const attachmentUrl = await signedArticleReportAttachmentUrl(report.payload[0].attachment_path, token);
+      response.writeHead(302, { Location: attachmentUrl, "Cache-Control": "no-store" });
+      response.end();
       return;
     }
 
@@ -6844,6 +7108,27 @@ const server = http.createServer((request, response) => {
 
   if (requestUrl.pathname === "/api/articles" && request.method === "GET") {
     void publicArticles(response, requestUrl);
+    return;
+  }
+
+  if (requestUrl.pathname === "/api/reader/profile"
+      || /^\/api\/articles\/\d+\/(feedback|like|comments|reports)$/.test(requestUrl.pathname)) {
+    void (async () => {
+      try {
+        const readerSession = request.method === "GET"
+            && /^\/api\/articles\/\d+\/feedback$/.test(requestUrl.pathname)
+          ? await getSession(request, response, userCookie)
+          : null;
+        await articleReaderRoute(request, response, requestUrl, readerSession);
+      } catch (error) {
+        if (error.statusCode) {
+          sendJson(response, error.statusCode, { error: error.message });
+          return;
+        }
+        console.error("Article interaction request failed:", error.message);
+        sendJson(response, 503, { error: "Article interactions are temporarily unavailable." });
+      }
+    })();
     return;
   }
 

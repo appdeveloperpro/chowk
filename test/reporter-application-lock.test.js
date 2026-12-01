@@ -13,6 +13,10 @@ const categoryMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0088_admin_assign_reporter_category.sql"),
   "utf8"
 );
+const ambiguityMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0095_fix_reporter_review_item_ambiguity.sql"),
+  "utf8"
+);
 
 test("reporter categories are assigned by reviewers and new submissions cannot overwrite applications", () => {
   assert.match(migration, /if target_type is not null then/);
@@ -31,4 +35,11 @@ test("only administrator-requested updates can edit or replace application data"
   assert.match(server, /item\?\.kind === "reupload" && item\.field === body\.document_type/);
   assert.match(reporterUi, /if \(application\?\.status === "needs_information"\)/);
   assert.doesNotMatch(reporterUi, /application\?\.status === "needs_information" \|\| application\?\.status === "rejected"/);
+});
+
+test("review request de-duplication avoids the PL/pgSQL item variable ambiguity", () => {
+  assert.match(ambiguityMigration, /chowk_admin_review_reporter_application_scoped\(bigint,text,text,text,text,boolean,jsonb,bigint\)/);
+  assert.match(ambiguityMigration, /as request_value\(value\)/);
+  assert.match(ambiguityMigration, /group by request_value\.value ->> 'field'/);
+  assert.match(ambiguityMigration, /Could not find the ambiguous review-request validation/);
 });

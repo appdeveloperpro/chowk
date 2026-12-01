@@ -5179,6 +5179,40 @@ async function adminRoute(request, response, requestUrl, session) {
       return;
     }
 
+    const reporterClassification = pathname.match(
+      /^\/api\/admin\/reporter-applications\/(\d+)\/classification$/
+    );
+    if (reporterClassification && request.method === "POST") {
+      const body = await readJsonBody(request);
+      const applicationId = Number(reporterClassification[1]);
+      const reporterTypeId = Number(body.reporter_type_id);
+      const designationId = Number(body.reporter_designation_id);
+      if (!Number.isSafeInteger(applicationId) || applicationId < 1
+          || !Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1
+          || !Number.isSafeInteger(designationId) || designationId < 1) {
+        sendJson(response, 400, {
+          error: "Choose a valid reporter application, type, and designation."
+        });
+        return;
+      }
+      const result = await supabaseRequest(
+        "/rest/v1/rpc/chowk_admin_update_approved_reporter_classification",
+        {
+          method: "POST",
+          token,
+          body: {
+            target_application: applicationId,
+            target_reporter_type: reporterTypeId,
+            target_designation: designationId
+          }
+        }
+      );
+      sendJson(response, result.response.status, result.response.ok
+        ? { success: true }
+        : { error: apiErrorMessage(result.payload, "Reporter type and designation could not be updated.") });
+      return;
+    }
+
     const applicationReview = pathname.match(/^\/api\/admin\/reporter-applications\/(\d+)\/review$/);
     if (applicationReview && request.method === "POST") {
       const body = await readJsonBody(request);

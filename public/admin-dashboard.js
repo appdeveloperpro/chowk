@@ -5771,6 +5771,12 @@ function addRowActions(container, row, section) {
     if (["pending", "needs_information"].includes(row.status)) {
       rowButton(container, "Review", () => openReporterReviewDialog(row, refresh));
     }
+    if (row.status === "approved"
+        && ["admin", "super_admin"].includes(sessionIdentity?.role)) {
+      rowButton(container, "Edit type & designation", () =>
+        openApprovedReporterClassificationDialog(row, refresh)
+      );
+    }
     if (["admin", "super_admin"].includes(sessionIdentity?.role)
         || sessionPermissions.includes("reporters.manage")) rowButton(container, "Delete application", () => {
       const applicant = row.applicant_name && row.applicant_name !== "—"
@@ -6547,6 +6553,91 @@ async function openReporterReviewDialog(application, refresh) {
     );
   } catch (error) {
     void showAdminMessage("Application review failed", error.message);
+  }
+}
+
+async function openApprovedReporterClassificationDialog(application, refresh) {
+  try {
+    const options = unwrapData(await apiRequest("admin/reporter-review-options")) || {};
+    const reporterTypes = (options.reporter_types || []).filter((item) => item.is_active);
+    const designations = (options.reporter_designations || []).filter((item) =>
+      item.is_active && item.reporter_type?.is_active
+    );
+    const currentTypeId = String(
+      application.reporter_type_id || application.reporter_type?.id || ""
+    );
+    const currentDesignationId = String(
+      application.reporter_designation_id || application.reporter_designation?.id || ""
+    );
+
+    openFormDialog(
+      "Edit reporter type and designation",
+      "This is available only before any agreement or credential is issued. Choose a reporter type and one of its mapped designations. Changing the reporter type generates a new Reporter ID; the previous assignment remains in history.",
+      (form) => {
+        const typeSelect = appendReporterSelect(
+          form,
+          "reporter_type_id",
+          "Reporter type",
+          reporterTypes,
+          (item) => `${item.name} · ${item.type_code}`
+        );
+        if (reporterTypes.some((item) => String(item.id) === currentTypeId)) {
+          typeSelect.value = currentTypeId;
+        }
+
+        const designationSelect = appendReporterSelect(
+          form,
+          "reporter_designation_id",
+          "Reporter designation",
+          [],
+          (item) => `${item.name} · ${item.designation_code}`
+        );
+        const populateDesignations = (selectedId = "") => {
+          designationSelect.replaceChildren();
+          const placeholder = new Option("Choose a designation", "");
+          placeholder.disabled = true;
+          placeholder.selected = true;
+          designationSelect.append(placeholder);
+          designations
+            .filter((item) => String(item.reporter_type_id) === typeSelect.value)
+            .forEach((item) => {
+              designationSelect.append(
+                new Option(`${item.name} · ${item.designation_code}`, String(item.id))
+              );
+            });
+          if ([...designationSelect.options].some((option) => option.value === selectedId)) {
+            designationSelect.value = selectedId;
+          }
+        };
+        populateDesignations(currentDesignationId);
+        typeSelect.addEventListener("change", () => populateDesignations());
+        form.append(makeElement(
+          "p",
+          "admin-dialog-help",
+          "The designation list is restricted to the selected reporter type, so the two values cannot conflict."
+        ));
+      },
+      async (formData) => {
+        const reporterTypeId = Number(formData.get("reporter_type_id"));
+        const designationId = Number(formData.get("reporter_designation_id"));
+        if (!Number.isSafeInteger(reporterTypeId) || reporterTypeId < 1
+            || !Number.isSafeInteger(designationId) || designationId < 1) {
+          throw new Error("Choose an active reporter type and its designation.");
+        }
+        await apiRequest(
+          `admin/reporter-applications/${application.id}/classification`,
+          "POST",
+          {
+            reporter_type_id: reporterTypeId,
+            reporter_designation_id: designationId
+          }
+        );
+        await refresh();
+      },
+      "Save classification"
+    );
+  } catch (error) {
+    void showAdminMessage("Classification options unavailable", error.message);
   }
 }
 

@@ -72,7 +72,7 @@ test("one reviewer designation selects its linked reporter ID category", () => {
   assert.match(designationMigration, /add column if not exists reporter_type_id bigint/);
   assert.match(designationMigration, /set reporter_type_id = reporter_type\.id/);
   assert.match(designationMigration, /set reporter_type_id = mapped_reporter_type/);
-  assert.match(reviewDialog, /"Reporter type \/ designation"/);
+  assert.match(reviewDialog, /"Reporter type"/);
   assert.match(reviewDialog, /item\.reporter_type\?\.name/);
   assert.doesNotMatch(reviewDialog, /"Reporting category"|reporter_type_id/);
   assert.match(server, /target_type: null/);

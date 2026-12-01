@@ -6371,9 +6371,9 @@ async function openReporterReviewDialog(application, refresh) {
         const designationSelect = appendReporterSelect(
           designationField,
           "designation_id",
-          "Reporter type / designation",
+          "Reporter type",
           designations,
-          (item) => `${item.reporter_type?.name || "Reporter type unavailable"} · ${item.name} · Designation code ${item.designation_code}`
+          (item) => `${item.reporter_type?.name || "Reporter type unavailable"} · ${item.name} (designation ${item.designation_code})`
         );
         const currentDesignationId = String(
           application.reporter_designation_id || application.reporter_designation?.id || ""

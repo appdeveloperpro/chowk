@@ -806,7 +806,7 @@ async function loadWorkflowPage(page, tabKey = activeWorkflowTabs[page]) {
       root.append(makeElement(
         "p",
         "admin-workflow-scope-note",
-        "Issue and manage ID cards for approved newsroom staff. Authority letters are reporter-specific and require acceptance of the current service agreement."
+        "Issue and manage ID cards for approved newsroom staff. Reporters must accept the current Reporter job agreement before credentials can be issued."
       ));
       const result = await apiRequest(modules["reporter-credentials"].path);
       renderReporterAdminSection("reporter-credentials", root, unwrapData(result));

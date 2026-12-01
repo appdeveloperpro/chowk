@@ -22,6 +22,10 @@ const designationMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0096_unify_reporter_category_and_designation.sql"),
   "utf8"
 );
+const reporterRoleGuardMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0097_guard_reporter_role_activation.sql"),
+  "utf8"
+);
 
 test("reporter categories are assigned by reviewers and new submissions cannot overwrite applications", () => {
   assert.match(migration, /if target_type is not null then/);
@@ -60,4 +64,16 @@ test("one reviewer designation selects its linked reporter ID category", () => {
   assert.match(reviewDialog, /"Reporter designation"/);
   assert.doesNotMatch(reviewDialog, /"Reporting category"|reporter_type_id/);
   assert.match(server, /target_type: null/);
+});
+
+test("reporter access stays subscriber-only until onboarding agreements and authority are complete", () => {
+  assert.match(reporterRoleGuardMigration, /new\.role = 'reporter' and old\.role is distinct from 'reporter'/);
+  assert.match(reporterRoleGuardMigration, /application\.status = 'active'/);
+  assert.match(reporterRoleGuardMigration, /chowk_reporter_staff_role_agreement_is_accepted\(new\.id\)/);
+  assert.match(reporterRoleGuardMigration, /credential_type = 'authority_letter'[\s\S]*?status = 'active'[\s\S]*?acknowledged_at is not null[\s\S]*?valid_from <= current_date[\s\S]*?valid_until >= current_date/);
+  assert.match(reporterUi, /Your account remains a subscriber/);
+  assert.match(reporterUi, /reporterJobAgreementError/);
+  assert.match(reporterUi, /Retry agreement check/);
+  assert.match(reporterUi, /could not be verified:/);
+  assert.doesNotMatch(server, /Your service agreement will be issued after application approval/);
 });

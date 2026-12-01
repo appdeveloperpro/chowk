@@ -7445,7 +7445,7 @@ const server = http.createServer((request, response) => {
         "/api/reporter/agreement/accept"
       ].includes(requestUrl.pathname)) {
         sendJson(response, 410, {
-          error: "Application agreements are no longer used. Your service agreement will be issued after application approval."
+          error: "Application agreements are no longer used. After approval, review and accept the current Reporter job agreement, then acknowledge the authority letter issued for your area."
         });
         return;
       }

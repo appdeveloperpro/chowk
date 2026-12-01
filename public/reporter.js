@@ -18,6 +18,7 @@ let identity = null;
 let options = null;
 let reporterData = null;
 let reporterJobAgreement = null;
+let reporterJobAgreementError = "";
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -1504,7 +1505,25 @@ function renderReporterJobAgreement(application) {
   const panel = element("section", "reporter-onboarding-step");
   if (!agreement) {
     panel.append(element("h3", "", "Reporter job agreement"));
-    panel.append(element("p", "reporter-review-note", "No Reporter job agreement is published yet. Account activation remains unavailable until an administrator publishes it under Agreements."));
+    const agreementUnavailable = reporterJobAgreementError === "No Reporter job agreement is published yet.";
+    const accessNote = identity?.role === "subscriber"
+      ? "Your account remains a subscriber until onboarding is complete."
+      : "Your current reporter access is unchanged while the agreement status is checked.";
+    panel.append(element(
+      "p",
+      "reporter-review-note",
+      agreementUnavailable
+        ? `No current Reporter job agreement is published. ${accessNote}`
+        : reporterJobAgreementError
+          ? `The current Reporter job agreement could not be verified: ${reporterJobAgreementError} ${accessNote}`
+          : `The current Reporter job agreement is unavailable. ${accessNote}`
+    ));
+    if (!agreementUnavailable) {
+      const retry = element("button", "reporter-button", "Retry agreement check");
+      retry.type = "button";
+      retry.addEventListener("click", () => void loadReporterDesk());
+      panel.append(retry);
+    }
     applicationPanel.hidden = false;
     applicationPanel.append(panel);
     return;
@@ -1674,7 +1693,9 @@ function renderStatus() {
       statusPanel.append(element(
         "p",
         "reporter-next-step",
-        "Approved does not mean field-authorized yet. Accept the current Reporter job agreement, then review and acknowledge the authority letter Chowk issues for your assigned area."
+        identity?.role === "subscriber"
+          ? "Your account remains a subscriber until you accept the current Reporter job agreement and acknowledge a valid authority letter issued for your assigned area."
+          : "Your application is approved, but reporter access requires acceptance of the current Reporter job agreement and acknowledgement of a valid authority letter."
       ));
     } else if (application.status === "active") {
       statusPanel.append(element("p", "reporter-next-step success", "Your valid authority letter was acknowledged and reporter access is active."));
@@ -1842,7 +1863,7 @@ async function loadReporterDesk() {
     options = optionResult.data || {};
     reporterData = statusResult.data || {};
     reporterJobAgreement = agreementResult.data?.agreement || null;
-    if (agreementResult.error) reporterJobAgreement = null;
+    reporterJobAgreementError = agreementResult.error || "";
     renderStatus();
     renderCredentials();
   } catch (error) {

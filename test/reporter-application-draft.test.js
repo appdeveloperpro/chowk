@@ -33,6 +33,20 @@ test("reporter drafts restore values and progress and autosave edits", () => {
   assert.match(server, /chowk_reporter_save_application_draft/);
 });
 
+test("new subscribers without an application restore the saved draft", () => {
+  const renderStatusStart = reporterUi.indexOf("function renderStatus()");
+  const renderStatusEnd = reporterUi.indexOf("\nfunction renderCredentials()", renderStatusStart);
+  const renderStatus = reporterUi.slice(renderStatusStart, renderStatusEnd);
+  const branchEnd = renderStatus.indexOf(
+    '\n  statusPanel.append(element("h2", "", reporter ? "Reporter profile"'
+  );
+  const newSubscriberBranch = renderStatus.slice(0, branchEnd);
+
+  assert.notEqual(renderStatusStart, -1);
+  assert.notEqual(branchEnd, -1);
+  assert.match(newSubscriberBranch, /renderApplicationForm\("new", reporterData\.draft \|\| null\)/);
+});
+
 test("remaining application documents upload concurrently with visible progress and a timeout", () => {
   assert.match(reporterUi, /Promise\.allSettled\(documentTypes\.map/);
   assert.match(reporterUi, /Uploaded \$\{completedUploads\} of \$\{remainingUploads\} remaining documents/);

@@ -1963,7 +1963,7 @@ function renderStatus() {
   if (!application && !reporter) {
     if (identity.role === "subscriber") {
       statusPanel.hidden = true;
-      renderApplicationForm(null);
+      renderApplicationForm("new", reporterData.draft || null);
     } else {
       statusPanel.append(
         element("h2", "", "Reporter access is not assigned"),

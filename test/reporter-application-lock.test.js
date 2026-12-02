@@ -55,6 +55,10 @@ const positionSubmissionRuntimeFix = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0106_reporter_position_submission_rpc.sql"),
   "utf8"
 );
+const reporterRoleUnificationMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0104_reporter_account_role_unification.sql"),
+  "utf8"
+);
 const applicationDocumentsMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0015_reporter_application_documents.sql"),
   "utf8"
@@ -131,6 +135,27 @@ test("only administrator-requested updates can edit or replace application data"
   assert.match(server, /item\?\.kind === "reupload" && item\.field === body\.document_type/);
   assert.match(reporterUi, /if \(application\?\.status === "needs_information"\)/);
   assert.doesNotMatch(reporterUi, /application\?\.status === "needs_information" \|\| application\?\.status === "rejected"/);
+});
+
+test("review requests give field-specific instruction feedback and only offer actionable updates", () => {
+  const reviewStart = adminDashboard.indexOf("async function openReporterReviewDialog");
+  const reviewEnd = adminDashboard.indexOf(
+    "\nasync function openApprovedReporterPositionDialog",
+    reviewStart
+  );
+  const reviewDialog = adminDashboard.slice(reviewStart, reviewEnd);
+
+  assert.match(reviewDialog, /addReviewRequestControl\(row, field, label, \["correction"\]/);
+  assert.match(reviewDialog, /addReviewRequestControl\(row, submittedDocument\.document_type, label, \["reupload"\]/);
+  assert.match(reviewDialog, /Complete the highlighted instruction before saving the review/);
+  assert.match(adminDashboard, /Instructions for the applicant/);
+  assert.match(adminDashboard, /instruction\.required = checkbox\.checked/);
+  assert.match(reporterUi, /control\.required = request \? request\.kind !== "other" : !optionalFields\.has\(field\)/);
+  assert.doesNotMatch(reporterUi, /if \(\[\s*"preferred_language", "coverage_localities",\s*"experience_summary", "availability"\s*\]\.includes\(field\)\)/);
+});
+
+test("reporter role migration tolerates formatting differences in the newsroom function", () => {
+  assert.match(reporterRoleUnificationMigration, /regexp_replace\([\s\S]*full_name[\s\S]*actor_name_value/);
 });
 
 test("review request de-duplication avoids the PL/pgSQL item variable ambiguity", () => {

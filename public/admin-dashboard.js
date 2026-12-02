@@ -6445,7 +6445,7 @@ async function openReporterReviewDialog(application, refresh) {
         fieldRows.forEach(([field, label, value]) => {
           const row = makeElement("div", "admin-application-review-field");
           row.append(makeElement("strong", "", label), makeElement("span", "", value || "—"));
-          addReviewRequestControl(row, field, label, ["correction", "other"], requestControls);
+          addReviewRequestControl(row, field, label, ["correction"], requestControls);
           fieldGrid.append(row);
         });
         const consentRows = makeElement("div", "admin-application-review-fields");
@@ -6490,7 +6490,7 @@ async function openReporterReviewDialog(application, refresh) {
             documentPreview.append(frame);
           }
           if (documentPreview.childElementCount) row.append(documentPreview);
-          addReviewRequestControl(row, submittedDocument.document_type, label, ["reupload", "other"], requestControls);
+          addReviewRequestControl(row, submittedDocument.document_type, label, ["reupload"], requestControls);
           documentList.append(row);
         });
         reviewDetails.append(documentList);
@@ -6509,10 +6509,12 @@ async function openReporterReviewDialog(application, refresh) {
             : decision.value === "reject"
               ? "Explain the reason for rejection"
               : "Optional applicant-facing note";
-          requestControls.forEach(({ checkbox, editor }) => {
+          requestControls.forEach(({ checkbox, editor, instruction, validateInstruction }) => {
             checkbox.disabled = !requestEnabled;
             editor.hidden = !requestEnabled || !checkbox.checked;
             if (!requestEnabled) checkbox.checked = false;
+            instruction.required = requestEnabled && checkbox.checked;
+            validateInstruction();
           });
         };
         decision.addEventListener("change", updateRequirements);
@@ -6531,8 +6533,16 @@ async function openReporterReviewDialog(application, refresh) {
         if (payload.decision === "needs_information" && payload.review_requests.length === 0) {
           throw new Error("Select at least one field to request. If no changes are needed, choose Approve.");
         }
-        if (payload.review_requests.some((request) => request.instruction.length < 2)) {
-          throw new Error("Add a clear instruction to every requested field.");
+        const incompleteInstruction = requestControls.find(({ checkbox, instruction }) =>
+          checkbox.checked && instruction.value.trim().length < 2
+        );
+        if (incompleteInstruction) {
+          incompleteInstruction.instruction.setCustomValidity(
+            "Enter at least two non-space characters describing the requested change."
+          );
+          incompleteInstruction.instruction.focus();
+          incompleteInstruction.instruction.reportValidity();
+          throw new Error("Complete the highlighted instruction before saving the review.");
         }
         await apiRequest(`admin/reporter-applications/${application.id}/review`, "POST", payload);
         await refresh();
@@ -6595,18 +6605,56 @@ function addReviewRequestControl(container, field, label, actionKinds, requestCo
   toggleLabel.append(checkbox, makeElement("span", "", `Request update for ${label}`));
   const editor = makeElement("div", "admin-review-request-editor");
   editor.hidden = true;
-  const kind = document.createElement("select");
-  actionKinds.forEach((value) => {
-    kind.append(new Option(value === "other" ? "Other action" : value[0].toUpperCase() + value.slice(1), value));
-  });
+  let kind;
+  if (actionKinds.length === 1) {
+    kind = document.createElement("input");
+    kind.type = "hidden";
+    kind.value = actionKinds[0];
+    editor.append(makeElement(
+      "p",
+      "admin-review-request-action",
+      actionKinds[0] === "reupload" ? "Action: Reupload this document" : "Action: Correct this information"
+    ));
+  } else {
+    kind = document.createElement("select");
+    actionKinds.forEach((value) => {
+      kind.append(new Option(value[0].toUpperCase() + value.slice(1), value));
+    });
+    const actionLabel = makeElement("label", "admin-review-request-field", "Requested action");
+    actionLabel.append(kind);
+    editor.append(actionLabel);
+  }
   const instruction = document.createElement("textarea");
+  instruction.id = `reporter-review-instruction-${field}`;
+  instruction.rows = 3;
   instruction.maxLength = 500;
-  instruction.placeholder = "Explain exactly what needs to be corrected or reuploaded";
-  editor.append(kind, instruction);
-  checkbox.addEventListener("change", () => { editor.hidden = !checkbox.checked; });
+  instruction.minLength = 2;
+  instruction.placeholder = "Tell the applicant exactly what to change or what the replacement must show";
+  const instructionLabel = makeElement("label", "admin-review-request-field", "Instructions for the applicant");
+  instructionLabel.htmlFor = instruction.id;
+  instructionLabel.append(instruction);
+  const instructionHelp = makeElement(
+    "small",
+    "admin-review-request-help",
+    "Required for each selected field · 2–500 characters"
+  );
+  editor.append(instructionLabel, instructionHelp);
+  const validateInstruction = () => {
+    instruction.setCustomValidity(
+      instruction.required && instruction.value.trim().length < 2
+        ? "Enter at least two non-space characters describing the requested change."
+        : ""
+    );
+  };
+  checkbox.addEventListener("change", () => {
+    editor.hidden = !checkbox.checked;
+    instruction.required = checkbox.checked;
+    validateInstruction();
+  });
+  instruction.addEventListener("input", validateInstruction);
   controls.append(toggleLabel, editor);
   container.append(controls);
-  requestControls.push({ field, checkbox, editor, kind, instruction });
+  requestControls.push({ field, checkbox, editor, kind, instruction, validateInstruction });
 }
 
 function openCredentialRevokeDialog(id, refresh) {

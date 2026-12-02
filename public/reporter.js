@@ -1672,12 +1672,6 @@ function renderTargetedReporterResubmission(application) {
       control.max = "80";
       control.step = "0.5";
     }
-    if ([
-      "preferred_language", "coverage_localities",
-      "experience_summary", "availability"
-    ].includes(field)) {
-      control.required = false;
-    }
     if (["mobile_number", "emergency_contact_phone"].includes(field)) {
       control.minLength = 10;
       control.maxLength = 10;

@@ -47,6 +47,10 @@ const onboardingIntegrityMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0101_reporter_onboarding_integrity.sql"),
   "utf8"
 );
+const positionSubmissionMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0102_reporter_position_submission_compatibility.sql"),
+  "utf8"
+);
 test("reporter positions are assigned by reviewers and submissions cannot overwrite applications", () => {
   assert.match(migration, /if target_type is not null then/);
   assert.match(migration, /reporter_type_id,\s*applicant_details_confirmed/);
@@ -55,6 +59,18 @@ test("reporter positions are assigned by reviewers and submissions cannot overwr
   assert.doesNotMatch(migration, /on conflict \(user_id\) do update/);
   assert.match(categoryMigration, /revoke all on function public\.chowk_submit_reporter_application\(/);
   assert.doesNotMatch(categoryMigration, /revoke all on function public\.chow_submit_reporter_application\(/);
+});
+
+test("reporter application submission avoids the removed reporter type table", () => {
+  const helper = positionSubmissionMigration.match(
+    /create or replace function public\.chowk_submit_reporter_application_with_document\([\s\S]*?\n\$\$;/
+  );
+
+  assert.ok(helper);
+  assert.match(helper[0], /Reporter agreements are issued after application approval/);
+  assert.match(helper[0], /return public\.chowk_submit_reporter_application\(/);
+  assert.doesNotMatch(helper[0], /reporter_types|reporter_type_id/);
+  assert.match(positionSubmissionMigration, /to authenticated;/);
 });
 
 test("only administrator-requested updates can edit or replace application data", () => {

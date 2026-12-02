@@ -17,10 +17,6 @@
   font-weight: 800;
 }
 
-.inline-feedback-region.info::before {
-  content: "i";
-}
-
 .inline-feedback-region.success {
   border-color: #cde9da;
   background: #f0fbf5;

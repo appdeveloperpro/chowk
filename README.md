@@ -683,6 +683,18 @@ data-processing approval are in place. YouTube stream entries reference videos;
 they do not start a broadcast. Test the migration and workflows in a
 non-production Supabase project first.
 
+Migration 0105 fixes permanent account deletion when organization access-event
+history still references a deleted organization relationship. It retains the
+event record and clears only that relationship reference; deploy it through the
+protected migration workflow before retrying any failed account deletions.
+
+Migration 0106 replaces the reporter application compatibility RPC with a
+position-only implementation and removes a disabled legacy agreement RPC that
+still referenced the old schema. If submission reports that
+`public.reporter_types` does not exist, deploy the pending migrations in order
+through 0106; do not recreate the old table. Earlier migration files retain
+legacy names only to build and upgrade databases from their original schema.
+
 ## Automated database migrations
 
 The `Supabase migrations` workflow previews pending changes when manually
@@ -714,6 +726,20 @@ reconciliation, set
 `SUPABASE_MIGRATION_HISTORY_READY=true`; pushes to `main` can then deploy new
 migrations automatically, subject to environment approval.
 
+Reporter application autosave requires migration 0103,
+`0103_reporter_application_drafts.sql`. If the reporter desk reports that its
+draft service is unavailable, verify that migration 0103 is applied in the
+production database and that the Supabase API schema cache is refreshed. Apply
+pending migrations through this workflow rather than rerunning an applied
+migration by hand.
+
+Reporter document cleanup requires migration 0101, and reporter application
+submission requires the position-compatible RPCs from migrations 0100, 0102,
+and 0106. If submission reports a missing `public.reporter_types` relation or
+document cleanup cannot be queued, verify which migrations actually ran and
+apply the remaining migrations in order. Do not restore or recreate the legacy
+table; migration 0106 replaces the stale compatibility function.
+
 The app's runtime environment remains separate: `.env` is ignored by Git.
 `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` must be set in Hostinger's
 private application environment before deployment.
@@ -733,3 +759,27 @@ Configure Hostinger to deploy the dedicated Chowk portal repository with
 `SUPABASE_SERVICE_ROLE_KEY`, and `NODE_ENV=production` in the hosting
 environment, install dependencies with `npm ci`, and use the host-provided
 `PORT`. Do not upload `.env` or commit it to Git.
+
+### Supabase email confirmation
+
+Set `PUBLIC_APP_URL` in the production app environment to the canonical site
+origin, `https://chowknews.com`. Production signup requires this value so
+confirmation emails cannot inherit a localhost or proxy request origin. For
+local development, `.env.example` uses `http://localhost:3000`; use that only
+when the local server will be running when the email link is opened.
+
+In the Supabase Dashboard, open **Authentication → URL Configuration** and set
+the **Site URL** to `https://chowknews.com`. Add
+`https://chowknews.com/auth*` to **Redirect URLs**. Add
+`http://localhost:3000/auth*` only if local signup testing is needed; do not
+use localhost as the production Site URL. Then open **Authentication → Email
+Templates → Confirm signup**, set the subject to
+`Confirm your CHOWK NEWS email address`, and use the HTML from
+[`supabase/templates/confirm-signup.html`](./supabase/templates/confirm-signup.html)
+as the message body. Keep the `{{ .ConfirmationURL }}` link intact.
+
+After Supabase verifies the link, the app consumes the returned signup tokens,
+sets its secure session cookies, and opens the reporter desk with a confirmation
+message. No database migration is needed for this change. Dashboard URL and
+email-template settings must be applied in Supabase; they are not deployed by
+the repository.

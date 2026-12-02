@@ -51,6 +51,22 @@ const positionSubmissionMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0102_reporter_position_submission_compatibility.sql"),
   "utf8"
 );
+const positionSubmissionRuntimeFix = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0106_reporter_position_submission_rpc.sql"),
+  "utf8"
+);
+const applicationDocumentsMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0015_reporter_application_documents.sql"),
+  "utf8"
+);
+const originalReporterSubmissionMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0014_dynamic_reporter_agreements.sql"),
+  "utf8"
+);
+const inlineFeedbackCss = fs.readFileSync(
+  path.join(__dirname, "../public/inline-feedback.css"),
+  "utf8"
+);
 test("reporter positions are assigned by reviewers and submissions cannot overwrite applications", () => {
   assert.match(migration, /if target_type is not null then/);
   assert.match(migration, /reporter_type_id,\s*applicant_details_confirmed/);
@@ -71,6 +87,29 @@ test("reporter application submission avoids the removed reporter type table", (
   assert.match(helper[0], /return public\.chowk_submit_reporter_application\(/);
   assert.doesNotMatch(helper[0], /reporter_types|reporter_type_id/);
   assert.match(positionSubmissionMigration, /to authenticated;/);
+});
+
+test("the active reporter submission chain replaces its stale compatibility function", () => {
+  const helper = positionSubmissionRuntimeFix.match(
+    /create function public\.chowk_submit_reporter_application_with_document\([\s\S]*?\n\$\$;/
+  );
+
+  assert.ok(helper);
+  assert.match(originalReporterSubmissionMigration, /public\.reporter_types/);
+  assert.match(applicationDocumentsMigration, /public\.chowk_submit_reporter_application_with_document\(/);
+  assert.match(positionSubmissionRuntimeFix, /drop function if exists public\.chowk_accept_current_reporter_agreement_with_document\(/);
+  assert.match(positionSubmissionRuntimeFix, /drop function if exists public\.chowk_submit_reporter_application_with_document\(/);
+  assert.match(helper[0], /target_position bigint/);
+  assert.match(helper[0], /return public\.chowk_submit_reporter_application\(/);
+  assert.doesNotMatch(helper[0], /reporter_types|reporter_type_id|target_type/);
+  assert.doesNotMatch(server, /reporter_types|reporter_type_id/);
+  assert.doesNotMatch(reporterUi, /reporter_types|reporter_type_id/);
+});
+
+test("reporter upload progress uses neutral info feedback without an i-prefix", () => {
+  assert.match(reporterUi, /function showProgressMessage\(text\)/);
+  assert.match(reporterUi, /showProgressMessage\(`Uploading/);
+  assert.doesNotMatch(inlineFeedbackCss, /\.inline-feedback-region\.info::before\s*\{[^}]*content:\s*["']i["']/i);
 });
 
 test("only administrator-requested updates can edit or replace application data", () => {

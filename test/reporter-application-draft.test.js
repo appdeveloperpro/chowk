@@ -40,7 +40,9 @@ test("remaining application documents upload concurrently with visible progress 
 
 test("reporter desk distinguishes sign-in failures and styles its centered actions", () => {
   assert.match(reporterUi, /error\.message === "Sign in to access your reporter account\."/);
-  assert.match(reporterUi, /Reporter application service unavailable/);
+  assert.match(reporterUi, /Reporter database update required/);
+  assert.match(reporterUi, /0103_reporter_application_drafts\.sql/);
+  assert.match(reporterUi, /missingDraftFunction \? "Check again" : "Try again"/);
   assert.match(reporterUi, /renderReporterDeskFailure/);
   assert.match(reporterCss, /\.reporter-session-actions[\s\S]*justify-content: center/);
   assert.match(reporterCss, /\.reporter-button \{[\s\S]*text-decoration: none/);

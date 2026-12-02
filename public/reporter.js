@@ -43,7 +43,16 @@ function reporterDistrictLabel(district) {
 function showMessage(text, success = false) {
   if (window.ChowkInlineFeedback?.show(success ? "success" : "error", text)) return;
   messagePanel.textContent = text;
+  messagePanel.classList.remove("info");
   messagePanel.classList.toggle("success", success);
+  messagePanel.hidden = false;
+}
+
+function showProgressMessage(text) {
+  if (window.ChowkInlineFeedback?.show("info", text)) return;
+  messagePanel.textContent = text;
+  messagePanel.classList.remove("success");
+  messagePanel.classList.add("info");
   messagePanel.hidden = false;
 }
 
@@ -1303,7 +1312,7 @@ function renderApplicationForm(action, existing = null) {
         ).length;
         let completedUploads = 0;
         if (remainingUploads) {
-          showMessage(`Uploading ${remainingUploads} remaining application document${remainingUploads === 1 ? "" : "s"}…`);
+          showProgressMessage(`Uploading ${remainingUploads} remaining application document${remainingUploads === 1 ? "" : "s"}…`);
         }
         const results = await Promise.allSettled(documentTypes.map(async (documentType) => {
           const file = applicationFiles.get(documentType);
@@ -1318,7 +1327,7 @@ function renderApplicationForm(action, existing = null) {
           }, 90_000)).data;
           newlyUploadedDocuments.push(uploaded);
           completedUploads += 1;
-          showMessage(`Uploaded ${completedUploads} of ${remainingUploads} remaining documents…`);
+          showProgressMessage(`Uploaded ${completedUploads} of ${remainingUploads} remaining documents…`);
           return uploaded;
         }));
         uploadedDocuments.push(...results
@@ -1331,7 +1340,7 @@ function renderApplicationForm(action, existing = null) {
           const file = applicationFiles.get(documentType);
           if (!file) continue;
           if (file instanceof File) {
-            showMessage(`Uploading ${documentType.replaceAll("_", " ")}…`);
+            showProgressMessage(`Uploading ${documentType.replaceAll("_", " ")}…`);
             const uploaded = (await request("/api/reporter/application-documents", "POST", {
               document_type: documentType,
               mime_type: file.type,
@@ -1763,7 +1772,7 @@ function renderTargetedReporterResubmission(application) {
             || (field === "profile_photo" && file.type === "application/pdf")) {
           throw new Error("Choose a supported JPG, PNG or PDF file no larger than 5 MB.");
         }
-        showMessage(`Uploading ${fieldLabels[field] || field}…`);
+        showProgressMessage(`Uploading ${fieldLabels[field] || field}…`);
         const uploaded = (await request("/api/reporter/application-documents", "POST", {
           document_type: field,
           mime_type: file.type,
@@ -2280,6 +2289,13 @@ function currentCredentialStatus(credential) {
 }
 
 async function loadReporterDesk() {
+  if (new URLSearchParams(window.location.search).get("confirmed") === "1") {
+    showMessage("Your email is confirmed and your account is ready. You can now submit a reporter application; your account remains a subscriber until approval.", true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("confirmed");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+
   let sessionResult;
   try {
     sessionResult = await request("/api/auth/session");
@@ -2325,13 +2341,13 @@ async function loadReporterDesk() {
     renderCredentials();
   } catch (error) {
     const missingDraftFunction = /chowk_reporter_get_application_draft|schema cache/i.test(error.message);
-    const retry = element("button", "reporter-button", "Try again");
+    const retry = element("button", "reporter-button", missingDraftFunction ? "Check again" : "Try again");
     retry.type = "button";
     retry.addEventListener("click", () => void loadReporterDesk());
     renderReporterDeskFailure(
-      missingDraftFunction ? "Reporter application service unavailable" : "We couldn't load your reporter desk",
+      missingDraftFunction ? "Reporter database update required" : "We couldn't load your reporter desk",
       missingDraftFunction
-        ? "You are signed in, but the reporter draft service is not ready on this site. Please try again later."
+        ? "Reporter application autosave needs migration 0103_reporter_application_drafts.sql. Ask the site administrator to apply pending Supabase migrations, then check again. Do not start the application until draft saving is available."
         : `You are signed in, but we couldn't load your reporter information. ${error.message}`,
       retry
     );

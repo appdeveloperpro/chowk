@@ -719,6 +719,12 @@
   color: #208357;
 }
 
+.reporter-message.info {
+  border-color: #dfe5ec;
+  background: #f7f9fb;
+  color: #526176;
+}
+
 .reporter-status-pill {
   display: inline-flex;
   width: fit-content;

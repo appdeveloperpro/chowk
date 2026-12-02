@@ -23,6 +23,51 @@ function showAuthMessage(text, success = false) {
   message.hidden = false;
 }
 
+async function completeSignupConfirmation() {
+  const hashParams = new URLSearchParams(window.location.hash.slice(1));
+  const confirmationError = hashParams.get("error_description");
+  if (hashParams.get("type") !== "signup" && !confirmationError) return;
+
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+  if (confirmationError) {
+    showAuthMessage("This confirmation link is invalid or expired. Request a new email and try again.");
+    return;
+  }
+
+  const accessToken = hashParams.get("access_token");
+  const refreshToken = hashParams.get("refresh_token");
+  if (!accessToken || !refreshToken) {
+    showAuthMessage("The confirmation link is incomplete. Open the latest link from your email.");
+    return;
+  }
+
+  submitButton.disabled = true;
+  submitButton.textContent = "ईमेल की पुष्टि हो रही है…";
+  showAuthMessage("Your email is confirmed. Opening the reporter desk…", true);
+  try {
+    const response = await fetch("/api/auth/confirm-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "signup",
+        access_token: accessToken,
+        refresh_token: refreshToken
+      })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(result.error || "Email confirmation could not be completed. Please try again or sign in.");
+    }
+    window.location.replace("/reporter?confirmed=1");
+  } catch (error) {
+    showAuthMessage(error instanceof Error
+      ? error.message
+      : "Email confirmation could not be completed. Please try again or sign in.");
+    submitButton.disabled = false;
+    submitButton.textContent = mode === "register" ? "रजिस्टर करें" : "लॉगिन करें";
+  }
+}
+
 function setMode(nextMode) {
   window.ChowkInlineFeedback?.clear(form);
   form.elements.confirmPassword.setCustomValidity("");
@@ -59,7 +104,7 @@ function setMode(nextMode) {
 
   const params = new URLSearchParams(window.location.search);
   params.set("mode", mode);
-  window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+  window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}${window.location.hash}`);
 }
 
 tabs.forEach((tab) => {
@@ -157,3 +202,4 @@ setMode(mode);
 if (emailConfirmed) {
   showAuthMessage("आपके ईमेल की पुष्टि हो गई है। अब लॉगिन करें।", true);
 }
+void completeSignupConfirmation();

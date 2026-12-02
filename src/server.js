@@ -126,6 +126,42 @@ function requestOrigin(request) {
     || `${request.headers["x-forwarded-proto"]?.split(",")[0].trim() || (request.socket.encrypted ? "https" : "http")}://${request.headers["x-forwarded-host"]?.split(",")[0].trim() || request.headers.host}`;
 }
 
+function publicAppOrigin(request) {
+  const configuredUrl = process.env.PUBLIC_APP_URL?.trim();
+  if (!configuredUrl) {
+    if (process.env.NODE_ENV === "production") {
+      const error = new Error("Set PUBLIC_APP_URL to the canonical HTTPS site origin before enabling production signup.");
+      error.statusCode = 503;
+      throw error;
+    }
+    return requestOrigin(request);
+  }
+
+  let url;
+  try {
+    url = new URL(configuredUrl);
+  } catch {
+    const error = new Error("PUBLIC_APP_URL must be an absolute site origin such as https://chowknews.com.");
+    error.statusCode = 503;
+    throw error;
+  }
+  const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+  const isLocalHttp = process.env.NODE_ENV !== "production"
+    && url.protocol === "http:"
+    && localHosts.has(url.hostname);
+  if ((!isLocalHttp && url.protocol !== "https:")
+      || url.username
+      || url.password
+      || url.pathname !== "/"
+      || url.search
+      || url.hash) {
+    const error = new Error("PUBLIC_APP_URL must be an HTTPS site origin, or an HTTP localhost origin for development.");
+    error.statusCode = 503;
+    throw error;
+  }
+  return url.origin;
+}
+
 async function credentialCardDetails(credential, token) {
   const userId = credential.subject_user_id_snapshot;
   if (typeof userId !== "string"
@@ -919,11 +955,12 @@ function clearSessionCookies(response, name) {
   );
 }
 
-async function getIdentity(token) {
+async function getIdentity(token, { requireConfirmedEmail = false } = {}) {
   const { response, payload } = await supabaseRequest("/auth/v1/user", { token });
   if (response.status === 401 || response.status === 403) return null;
   if (!response.ok) throw new Error(apiErrorMessage(payload, `Supabase Auth returned HTTP ${response.status}.`));
   if (typeof payload?.id !== "string") return null;
+  if (requireConfirmedEmail && !payload.email_confirmed_at && !payload.confirmed_at) return null;
 
   const query = new URLSearchParams({
     select: "id,full_name,phone,role,created_at",
@@ -1868,7 +1905,7 @@ async function handleAuth(request, response, registration) {
 
     const endpoint = registration
       ? `/auth/v1/signup?redirect_to=${encodeURIComponent(
-          new URL("/auth?confirmed=1", requestOrigin(request)).toString()
+          new URL("/auth?mode=login&confirmed=1", publicAppOrigin(request)).toString()
         )}`
       : "/auth/v1/token?grant_type=password";
     const { response: upstream, payload } = await supabaseRequest(endpoint, {
@@ -1934,6 +1971,48 @@ async function handleAuth(request, response, registration) {
     }
     console.error("Supabase authentication request failed:", error.message);
     sendJson(response, 503, { error: "Supabase authentication is unavailable. Check local configuration." });
+  }
+}
+
+async function handleEmailConfirmation(request, response) {
+  if (!isSameOrigin(request)) {
+    sendJson(response, 403, { error: "Cross-origin request rejected." });
+    return;
+  }
+  response.setHeader("Cache-Control", "no-store");
+  try {
+    const body = await readJsonBody(request, 16 * 1024);
+    if (!body
+        || typeof body !== "object"
+        || Array.isArray(body)
+        || body.type !== "signup"
+        || typeof body.access_token !== "string"
+        || !body.access_token
+        || body.access_token.length > 8192
+        || typeof body.refresh_token !== "string"
+        || !body.refresh_token
+        || body.refresh_token.length > 8192) {
+      sendJson(response, 400, { error: "The confirmation link is incomplete. Open the latest link from your email." });
+      return;
+    }
+
+    const identity = await getIdentity(body.access_token, { requireConfirmedEmail: true });
+    if (!identity) {
+      sendJson(response, 400, {
+        error: "This confirmation link is invalid, expired, or has not confirmed your email. Request a new link and try again."
+      });
+      return;
+    }
+
+    setSessionCookies(response, userCookie, body.access_token, body.refresh_token);
+    sendJson(response, 200, { success: true });
+  } catch (error) {
+    if (error.statusCode) {
+      sendJson(response, error.statusCode, { error: error.message });
+      return;
+    }
+    console.error("Email confirmation could not be verified:", error.message);
+    sendJson(response, 503, { error: "Email confirmation is temporarily unavailable. Please try again or sign in." });
   }
 }
 
@@ -7566,6 +7645,11 @@ const server = http.createServer((request, response) => {
 
   if (requestUrl.pathname === "/api/auth/register" && request.method === "POST") {
     void handleAuth(request, response, true);
+    return;
+  }
+
+  if (requestUrl.pathname === "/api/auth/confirm-email" && request.method === "POST") {
+    void handleEmailConfirmation(request, response);
     return;
   }
 

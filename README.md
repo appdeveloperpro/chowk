@@ -760,6 +760,66 @@ Configure Hostinger to deploy the dedicated Chowk portal repository with
 environment, install dependencies with `npm ci`, and use the host-provided
 `PORT`. Do not upload `.env` or commit it to Git.
 
+## Local development with Docker
+
+Use the Supabase CLI to run the same database, Auth, and Storage services
+locally; Compose runs the Node app against that local stack. Docker Desktop
+must be running before starting the local Supabase services.
+Redis is intentionally not included: the current app has no Redis-backed
+cache, session store, or job worker requirement. Add it when a concrete use
+case and its failure/retry behavior are defined.
+
+1. Install dependencies with `npm ci`.
+2. Start the local Supabase stack with `npm run supabase:start`. The checked-in
+   migrations build the local schema; this does not copy production data.
+3. Run `npm run supabase:status` and copy the local API URL and keys into a
+   copy of `.env.docker.example` named `.env.docker`. Keep these local values
+   separate from the existing `.env`; `.env.docker` is ignored by Git.
+4. Start the app with `docker compose up --build`, then open
+   `http://localhost:3001`. Set `CHOWK_LOCAL_APP_PORT` in the shell if you
+   need a different host port; the container always listens on port 3000.
+5. Stop the app with `docker compose down` and the local Supabase stack with
+   `npm run supabase:stop`.
+
+The Prisma CLI requires Node.js 20.19 or newer; the current app runtime
+requirement remains unchanged. Default Prisma commands are pinned to the local
+Supabase database, so they cannot silently target production. To introspect the
+local migrated database, run:
+
+```powershell
+npm run prisma:pull
+npm run prisma:validate
+npm run prisma:diff
+```
+
+`prisma db pull` reads PostgreSQL metadata and updates `prisma/schema.prisma`;
+it does not apply changes to the database. `prisma:diff` checks that the
+Prisma-supported local schema still matches the generated model. The local pull
+includes both `public` and Supabase's `auth` schema because `public.profiles`
+references `auth.users`. It intentionally excludes Supabase-managed schemas
+such as `storage`, `realtime`, and `vault`; those remain under Supabase's
+services and SQL migrations, not Prisma. Prisma warns that it does not fully
+represent RLS and cannot model PostgreSQL's column-specific `ON DELETE SET
+NULL` actions; those behaviors must remain in reviewed SQL migrations. No
+Prisma migration baseline has been established. Do not run `prisma migrate dev`
+or `prisma migrate deploy` until a verified baseline and a single migration
+authority are deliberately established.
+
+To compare against the live Supabase schema, copy `.env.prisma.example` to
+`.env.prisma` and set `DATABASE_URL` to the `chowk-news-prod` **Session pooler**
+connection string (port `5432`) from Supabase's Connect panel. Keep that file
+local; it is ignored by Git. Encode special characters in the password as
+required by a PostgreSQL URL. Run `npm run prisma:diff:remote` to compare
+supported table/column/index/enum/foreign-key structure without changing either
+database, or `npm run prisma:pull:remote` to print the live introspection
+without overwriting the checked-in schema. These are read-only inspection
+commands only; do not run Prisma migrations against production. Prisma does
+not capture RLS policies, functions, or triggers, which remain managed by SQL
+migrations. The existing Supabase migration workflow remains the production
+change authority until schema parity and a deliberate migration-authority
+transition have been verified. Never let Prisma and the Supabase workflow
+independently change the same schema.
+
 ### Supabase email confirmation
 
 Set `PUBLIC_APP_URL` in the production app environment to the canonical site

@@ -87,6 +87,33 @@
         <header class="admin-topbar">
           <div class="admin-breadcrumb">Workspace <span>/</span> <strong id="breadcrumb-section">Overview</strong></div>
           <div class="admin-account">
+            <div class="admin-notification-menu" id="admin-notification-menu" hidden>
+              <button
+                class="admin-notification-toggle"
+                id="admin-notification-toggle"
+                type="button"
+                aria-label="Notifications"
+                aria-controls="admin-notification-panel"
+                aria-expanded="false"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+                </svg>
+                <span class="admin-notification-badge" id="admin-notification-badge" hidden></span>
+              </button>
+              <section class="admin-notification-panel" id="admin-notification-panel" aria-labelledby="admin-notification-title" hidden>
+                <div class="admin-notification-heading">
+                  <div>
+                    <h2 id="admin-notification-title">Notifications</h2>
+                    <p id="admin-notification-status" role="status">Loading notifications…</p>
+                  </div>
+                  <button class="admin-notification-read-all" id="admin-notification-read-all" type="button" hidden>
+                    Mark all read
+                  </button>
+                </div>
+                <div class="admin-notification-list" id="admin-notification-list" aria-live="polite"></div>
+              </section>
+            </div>
             <span id="admin-avatar" class="admin-avatar">C</span>
             <span class="admin-account-copy"><strong id="admin-name">Admin</strong><small id="admin-role">Staff</small></span>
             <button id="admin-sign-out" class="admin-sign-out" type="button">Sign out</button>

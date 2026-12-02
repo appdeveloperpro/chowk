@@ -16,6 +16,7 @@ const {
 const validateHeadline = require("../public/headline-validation");
 const { validateAssetRegistration, validateAssetMetadataChanges } = require("./newsroom-assets");
 const { decodeArticleReportProof, validateArticleReport } = require("./article-report-validation");
+const { AdminNotificationHub } = require("./admin-notification-hub");
 
 const host = process.env.HOST || "0.0.0.0";
 const port = Number(process.env.PORT) || 3000;
@@ -30,6 +31,15 @@ const categoryIconKeys = new Set([
 const userCookie = "chowk_user_session";
 const adminCookie = "chowk_admin_session";
 const sessionMaxAge = 60 * 60;
+const adminNotificationPermissions = [
+  "reporters.applications.review",
+  "reporters.manage",
+  "newsroom.people.manage",
+  "newsroom.articles.read",
+  "newsroom.opinion.review",
+  "newsroom.comments.moderate",
+  "newsroom.reports.manage"
+];
 const registrationPolicyVersion = "registration-policy-notice-v1";
 const requestContext = new AsyncLocalStorage();
 const contentTypes = {
@@ -2649,7 +2659,9 @@ async function adminRoute(request, response, requestUrl, session) {
       return;
     }
     const routePermission = organizationPermissionForAdminPath(pathname, request.method);
-    const routePermissions = pathname === "/api/admin/reporter-review-scopes"
+    const routePermissions = pathname.startsWith("/api/admin/notifications")
+      ? adminNotificationPermissions
+      : pathname === "/api/admin/reporter-review-scopes"
       ? ["reporters.manage", "newsroom.people.manage"]
       : pathname.startsWith("/api/admin/staff-onboarding")
       ? ["reporters.manage", "reporters.applications.review", "newsroom.people.manage"]
@@ -2673,6 +2685,101 @@ async function adminRoute(request, response, requestUrl, session) {
         && !(await Promise.all(routePermissions.map((permission) =>
           userHasOrganizationCapability(token, permission)))).some(Boolean)) {
       sendJson(response, 403, { error: "Your organization access role does not grant this action." });
+      return;
+    }
+
+    if (pathname === "/api/admin/notifications" && request.method === "GET") {
+      const inbox = await supabaseRequest("/rest/v1/rpc/chowk_admin_notification_inbox", {
+        method: "POST",
+        token,
+        body: { target_limit: 40 }
+      });
+      sendJson(response, inbox.response.status, inbox.response.ok
+        ? {
+          success: true,
+          data: inbox.payload,
+          realtime_available: adminNotificationHub.isAvailable()
+        }
+        : { error: apiErrorMessage(inbox.payload, "Admin notifications could not be loaded.") });
+      return;
+    }
+
+    if (pathname === "/api/admin/notifications/read-all" && request.method === "POST") {
+      await readJsonBody(request);
+      const marked = await supabaseRequest("/rest/v1/rpc/chowk_mark_all_admin_notifications_read", {
+        method: "POST",
+        token,
+        body: {}
+      });
+      sendJson(response, marked.response.status, marked.response.ok
+        ? { success: true, data: { updated: marked.payload } }
+        : { error: apiErrorMessage(marked.payload, "Notifications could not be marked as read.") });
+      return;
+    }
+
+    const notificationReadMatch = pathname.match(/^\/api\/admin\/notifications\/(\d+)$/);
+    if (notificationReadMatch && request.method === "PATCH") {
+      const notificationId = Number(notificationReadMatch[1]);
+      const body = await readJsonBody(request, 16 * 1024);
+      if (!Number.isSafeInteger(notificationId) || notificationId < 1 || body.read !== true) {
+        sendJson(response, 400, { error: "Choose a valid notification to mark as read." });
+        return;
+      }
+      const marked = await supabaseRequest("/rest/v1/rpc/chowk_mark_admin_notification_read", {
+        method: "POST",
+        token,
+        body: { target_notification_id: notificationId }
+      });
+      if (!marked.response.ok) {
+        sendJson(response, marked.response.status, {
+          error: apiErrorMessage(marked.payload, "The notification could not be marked as read.")
+        });
+        return;
+      }
+      if (marked.payload !== true) {
+        sendJson(response, 404, { error: "The notification could not be found." });
+        return;
+      }
+      sendJson(response, 200, { success: true });
+      return;
+    }
+
+    if (pathname === "/api/admin/notifications/stream" && request.method === "GET") {
+      if (!adminNotificationHub.isAvailable()) {
+        sendJson(response, 503, { error: "Live notifications are unavailable." });
+        return;
+      }
+      response.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no"
+      });
+      const unsubscribe = adminNotificationHub.subscribe(identity.id, response);
+      let closed = false;
+      const closeStream = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(heartbeat);
+        clearTimeout(expireSession);
+        unsubscribe();
+      };
+      const heartbeat = setInterval(() => {
+        if (response.destroyed || response.writableEnded) {
+          closeStream();
+          return;
+        }
+        try {
+          response.write(": keepalive\n\n");
+        } catch (error) {
+          console.error("Admin notification stream write failed:", error.message);
+          closeStream();
+          response.destroy();
+        }
+      }, 25_000);
+      const expireSession = setTimeout(() => response.end(), (sessionMaxAge - 60) * 1000);
+      response.on("close", closeStream);
+      response.write("retry: 5000\n: connected\n\n");
       return;
     }
 
@@ -7518,6 +7625,9 @@ function serveStatic(response, pathname) {
   });
 }
 
+const adminNotificationHub = new AdminNotificationHub();
+void adminNotificationHub.start();
+
 const server = http.createServer((request, response) => {
   let requestUrl;
   try {
@@ -8958,6 +9068,10 @@ const server = http.createServer((request, response) => {
     ,"/opinion-submit": "/opinion-submit.html"
   }[pathname] || pathname;
   serveStatic(response, staticPath);
+});
+
+server.on("close", () => {
+  void adminNotificationHub.stop();
 });
 
 server.listen(port, host, () => {

@@ -1,6 +1,18 @@
 const content = document.querySelector("#admin-content");
 const navItems = [...document.querySelectorAll(".admin-nav-item[data-section]")];
 const agreementPreviewUrls = new Set();
+const adminNotificationPermissions = [
+  "reporters.applications.review",
+  "reporters.manage",
+  "newsroom.people.manage",
+  "newsroom.articles.read",
+  "newsroom.opinion.review",
+  "newsroom.comments.moderate",
+  "newsroom.reports.manage"
+];
+const adminNotificationSections = new Set([
+  "applications", "articles", "opinion-submissions", "comments", "reports"
+]);
 const sectionLabels = Object.fromEntries(
   navItems.map((item) => [
     item.dataset.section,
@@ -528,6 +540,10 @@ let activeHrTab = "departments";
 let organizationConfigurationData = null;
 let activeConfigurationSection = "locations";
 let sessionPermissions = [];
+let adminNotificationEventSource = null;
+let adminNotificationRealtimeAvailable = false;
+let adminNotificationRealtimeConnected = false;
+let adminNotificationRecords = [];
 const auditFilters = { q: "", table: "", action: "", from: "", to: "", page: 1, page_size: 25 };
 
 function makeElement(tag, className, text) {
@@ -564,6 +580,183 @@ async function apiRequest(path, method = "GET", body) {
   }
   if (!response.ok) throw new Error(responseMessage(result));
   return result;
+}
+
+function updateAdminNotificationStatus() {
+  const status = document.querySelector("#admin-notification-status");
+  if (!status) return;
+  status.textContent = adminNotificationRealtimeConnected
+    ? "Live alerts connected."
+    : adminNotificationRealtimeAvailable
+      ? "Reconnecting to live alerts; inbox checks every 30 seconds."
+      : "Live alerts unavailable; inbox checks every 30 seconds.";
+}
+
+function renderAdminNotifications(data) {
+  const toggle = document.querySelector("#admin-notification-toggle");
+  const badge = document.querySelector("#admin-notification-badge");
+  const list = document.querySelector("#admin-notification-list");
+  const readAll = document.querySelector("#admin-notification-read-all");
+  if (!toggle || !badge || !list || !readAll) return;
+
+  adminNotificationRecords = Array.isArray(data?.notifications) ? data.notifications : [];
+  const unreadCount = Number.isSafeInteger(Number(data?.unread_count))
+    ? Math.max(0, Number(data.unread_count))
+    : 0;
+  badge.textContent = unreadCount > 99 ? "99+" : String(unreadCount);
+  badge.hidden = unreadCount === 0;
+  toggle.setAttribute(
+    "aria-label",
+    unreadCount ? `Notifications (${unreadCount} unread)` : "Notifications"
+  );
+  readAll.hidden = unreadCount === 0;
+  list.replaceChildren();
+
+  if (!adminNotificationRecords.length) {
+    list.append(makeElement("p", "admin-notification-empty", "You're all caught up."));
+    return;
+  }
+
+  adminNotificationRecords.forEach((notification) => {
+    const item = makeElement(
+      "button",
+      `admin-notification-item${notification.read_at ? "" : " is-unread"}`
+    );
+    item.type = "button";
+    item.append(makeElement("strong", "", notification.title));
+    item.append(makeElement("span", "", notification.message));
+    const createdAt = new Date(notification.created_at);
+    const time = document.createElement("time");
+    if (!Number.isNaN(createdAt.getTime())) {
+      time.dateTime = createdAt.toISOString();
+      time.textContent = createdAt.toLocaleString();
+    }
+    item.append(time);
+    item.addEventListener("click", () => void openAdminNotification(notification));
+    list.append(item);
+  });
+}
+
+async function loadAdminNotifications() {
+  try {
+    const result = await apiRequest("admin/notifications");
+    adminNotificationRealtimeAvailable = result.realtime_available === true;
+    if (adminNotificationRealtimeAvailable && !adminNotificationEventSource
+        && typeof EventSource === "function") {
+      const eventSource = new EventSource("/api/admin/notifications/stream");
+      adminNotificationEventSource = eventSource;
+      eventSource.onopen = () => {
+        adminNotificationRealtimeConnected = true;
+        updateAdminNotificationStatus();
+      };
+      eventSource.onerror = () => {
+        if (adminNotificationEventSource !== eventSource) return;
+        eventSource.close();
+        adminNotificationEventSource = null;
+        adminNotificationRealtimeConnected = false;
+        updateAdminNotificationStatus();
+      };
+      eventSource.addEventListener("notification", () => {
+        void loadAdminNotifications();
+      });
+    } else if (!adminNotificationRealtimeAvailable && adminNotificationEventSource) {
+      adminNotificationEventSource.close();
+      adminNotificationEventSource = null;
+      adminNotificationRealtimeConnected = false;
+    }
+    renderAdminNotifications(result.data);
+    updateAdminNotificationStatus();
+  } catch (error) {
+    const status = document.querySelector("#admin-notification-status");
+    const list = document.querySelector("#admin-notification-list");
+    if (status) {
+      status.textContent = `Could not refresh notifications: ${
+        error instanceof Error ? error.message : "The request failed."
+      }`;
+    }
+    if (list && !adminNotificationRecords.length) {
+      list.replaceChildren(makeElement(
+        "p",
+        "admin-notification-error",
+        "Notifications could not be loaded. The inbox will retry automatically."
+      ));
+    }
+  }
+}
+
+function setAdminNotificationPanelOpen(isOpen) {
+  const toggle = document.querySelector("#admin-notification-toggle");
+  const panel = document.querySelector("#admin-notification-panel");
+  if (!toggle || !panel) return;
+  panel.hidden = !isOpen;
+  toggle.setAttribute("aria-expanded", String(isOpen));
+  if (isOpen) void loadAdminNotifications();
+}
+
+async function openAdminNotification(notification) {
+  if (!adminNotificationSections.has(notification.section_key)) return;
+  if (!notification.read_at) {
+    try {
+      await apiRequest(`admin/notifications/${encodeURIComponent(notification.id)}`, "PATCH", {
+        read: true
+      });
+      await loadAdminNotifications();
+    } catch (error) {
+      const status = document.querySelector("#admin-notification-status");
+      if (status) {
+        status.textContent = error instanceof Error
+          ? error.message
+          : "The notification could not be marked as read.";
+      }
+    }
+  }
+  setAdminNotificationPanelOpen(false);
+  if (notification.section_key === "applications"
+      && ["reporter", "newsroom"].includes(notification.workflow_tab)) {
+    await loadWorkflowPage("applications", notification.workflow_tab);
+    return;
+  }
+  await loadSection(notification.section_key);
+}
+
+function initializeAdminNotifications(isLegacyAdmin) {
+  const menu = document.querySelector("#admin-notification-menu");
+  if (!menu) return;
+  const canReadNotifications = isLegacyAdmin
+    || adminNotificationPermissions.some((permission) => sessionPermissions.includes(permission));
+  menu.hidden = !canReadNotifications;
+  if (!canReadNotifications) return;
+
+  document.querySelector("#admin-notification-toggle").addEventListener("click", () => {
+    const panel = document.querySelector("#admin-notification-panel");
+    setAdminNotificationPanelOpen(panel.hidden);
+  });
+  document.querySelector("#admin-notification-read-all").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await apiRequest("admin/notifications/read-all", "POST", {});
+      await loadAdminNotifications();
+    } catch (error) {
+      const status = document.querySelector("#admin-notification-status");
+      if (status) status.textContent = error instanceof Error
+        ? error.message
+        : "Notifications could not be marked as read.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!menu.contains(event.target)) setAdminNotificationPanelOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setAdminNotificationPanelOpen(false);
+  });
+
+  void loadAdminNotifications();
+  window.setInterval(() => {
+    void loadAdminNotifications();
+  }, 30_000);
 }
 
 function unwrapData(result) {
@@ -7159,6 +7352,7 @@ async function loadSession() {
     document.querySelectorAll(".admin-nav-group").forEach((group) => {
       group.hidden = !group.querySelector(".admin-nav-item:not([hidden])");
     });
+    initializeAdminNotifications(isLegacyAdmin);
     if (isLegacyAdmin) {
       await loadSection("overview");
     } else {

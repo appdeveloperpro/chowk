@@ -17,12 +17,17 @@ Requires Node.js 18 or newer.
    SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
    SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLISHABLE_OR_ANON_KEY
    SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVER_ONLY_SERVICE_ROLE_KEY
+   DATABASE_URL=YOUR_SERVER_ONLY_SESSION_POOLER_URL
    ```
 
    The service-role key is required for staff invitations and permanent admin
    user deletion. Keep it in the server environment only; never expose it to
    browser code or commit it to Git. Normal database requests continue to use
-   the publishable/anon key with PostgreSQL RLS.
+   the publishable/anon key with PostgreSQL RLS. `DATABASE_URL` is used only
+   for PostgreSQL `LISTEN` delivery of admin notifications; use the same
+   Supabase project's **Session pooler** connection string (port `5432`), not
+   the transaction pooler. If it is unset or unavailable, the inbox remains
+   usable and checks for new notifications every 30 seconds.
 
 3. Keep database changes in `supabase/migrations`. The Node.js server never
    applies schema changes at startup; use the protected GitHub Actions workflow
@@ -426,6 +431,12 @@ key and authenticated user tokens.
   locations, reporter configuration, and searchable, paginated, read-only audit
   history with actor snapshots, request context, reasons, before/after field diffs,
   and CSV export of up to 10,000 filtered events per export.
+- Admin notifications are persisted for reporter application submissions and
+  resubmissions, newsroom onboarding, submitted stories and opinions, comments,
+  and story reports. Recipient routing follows admin permissions and reporter
+  review locations. PostgreSQL session-pooler delivery provides live updates;
+  the inbox falls back to 30-second refreshes if that connection is unavailable.
+  Apply migration `0109_admin_notifications.sql` before using it.
 - People administration is organized around Applications, Directory,
   Agreements, Credentials, and Coverage. Applications separates reporter
   intake from newsroom-role onboarding; the directory combines active newsroom
@@ -743,6 +754,11 @@ table; migration 0106 replaces the stale compatibility function.
 The app's runtime environment remains separate: `.env` is ignored by Git.
 `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` must be set in Hostinger's
 private application environment before deployment.
+Set `DATABASE_URL` there as a server-only connection to the same Supabase
+project's **Session pooler** (port `5432`) to enable live admin notifications.
+The application still uses Supabase REST for normal data requests; this
+connection is only for PostgreSQL `LISTEN`. Without it, notifications use
+30-second inbox refreshes.
 
 ## Environment and deployment
 
@@ -756,9 +772,11 @@ backed up.
 
 Configure Hostinger to deploy the dedicated Chowk portal repository with
 `npm start`. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`,
-`SUPABASE_SERVICE_ROLE_KEY`, and `NODE_ENV=production` in the hosting
-environment, install dependencies with `npm ci`, and use the host-provided
-`PORT`. Do not upload `.env` or commit it to Git.
+`SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, and `NODE_ENV=production` in the
+hosting environment, install dependencies with `npm ci`, and use the
+host-provided `PORT`. `DATABASE_URL` must be a server-only Session pooler
+connection for the same Supabase project on port `5432`; do not use a
+transaction-pooler URL. Do not upload `.env` or commit it to Git.
 
 ## Local development with Docker
 
@@ -774,7 +792,9 @@ case and its failure/retry behavior are defined.
    migrations build the local schema; this does not copy production data.
 3. Run `npm run supabase:status` and copy the local API URL and keys into a
    copy of `.env.docker.example` named `.env.docker`. Keep these local values
-   separate from the existing `.env`; `.env.docker` is ignored by Git.
+   separate from the existing `.env`; `.env.docker` is ignored by Git. Its
+   example `DATABASE_URL` targets the local Supabase database for realtime
+   notification testing.
 4. Start the app with `docker compose up --build`, then open
    `http://localhost:3001`. Set `CHOWK_LOCAL_APP_PORT` in the shell if you
    need a different host port; the container always listens on port 3000.

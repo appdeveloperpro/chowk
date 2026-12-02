@@ -244,31 +244,17 @@ select public.chowk_org_patch_newsroom_function(
   into actor_role from public.profiles profile where profile.id=actor;'
 );
 
-do $$
-declare
-  function_definition text;
-  patched_definition text;
-begin
-  function_definition := pg_get_functiondef(
-    'public.chowk_workspace_transition_article(bigint,text,text,timestamp with time zone)'::regprocedure
-  );
-  patched_definition := regexp_replace(
-    function_definition,
-    'select[[:space:]]+([[:alnum:]_]+\.)?full_name[[:space:]]*,[[:space:]]*([[:alnum:]_]+\.)?role[[:space:]]+into[[:space:]]+actor_name_value[[:space:]]*,[[:space:]]*actor_role[[:space:]]+from[[:space:]]+public\.profiles([[:space:]]+[[:alnum:]_]+)?[[:space:]]+where[[:space:]]+([[:alnum:]_]+\.)?id[[:space:]]*=[[:space:]]*actor[[:space:]]*;',
-    $replacement$select profile.full_name,
+select public.chowk_org_patch_newsroom_function(
+  'public.chowk_workspace_transition_article(bigint,text,text,timestamp with time zone)'::regprocedure,
+  $original$select full_name,role into actor_name_value,actor_role
+  from public.profiles where id=actor;$original$,
+  $replacement$select profile.full_name,
     case when profile.role = 'subscriber'
       and public.chowk_user_has_active_reporter_assignment(actor)
       then 'reporter' else profile.role end
   into actor_name_value,actor_role
-  from public.profiles profile where profile.id=actor;$replacement$,
-    'i'
-  );
-  if patched_definition = function_definition then
-    raise exception 'Expected reporter actor lookup was not found in public.chowk_workspace_transition_article';
-  end if;
-  execute patched_definition;
-end;
-$$;
+  from public.profiles profile where profile.id=actor;$replacement$
+);
 
 select public.chowk_org_patch_newsroom_function(
   'public.chowk_validate_article_editorial_metadata()'::regprocedure,

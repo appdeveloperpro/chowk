@@ -6364,7 +6364,16 @@ async function openReporterReviewDialog(application, refresh) {
         decision.append(approveOption, new Option("Reject", "reject"));
         decisionLabel.append(decision);
         form.append(decisionLabel);
-        addField(form, "Review note", "note", "text", "", { required: false, maxLength: 1000 });
+        const reviewNote = addField(form, "Review summary", "note", "text", "", {
+          required: false,
+          minLength: 2,
+          maxLength: 1000
+        });
+        form.append(makeElement(
+          "small",
+          "admin-dialog-help",
+          "Optional when requesting information because each selected field has its own required instruction. A rejection still needs a clear reason."
+        ));
         const reporterPositionField = makeElement("div", "admin-application-position-field");
         const reporterPositionSelect = appendReporterSelect(
           reporterPositionField,
@@ -6502,39 +6511,41 @@ async function openReporterReviewDialog(application, refresh) {
           const requestEnabled = decision.value === "needs_information";
           reporterPositionField.hidden = !approval;
           reporterPositionSelect.required = approval;
-          form.elements.note.required = !approval;
+          reviewNote.required = decision.value === "reject";
           signature.required = approval;
-          form.elements.note.placeholder = requestEnabled
-            ? "Summarize the updates the applicant must make"
+          reviewNote.placeholder = requestEnabled
+            ? "Optional context for the requested updates"
             : decision.value === "reject"
               ? "Explain the reason for rejection"
               : "Optional applicant-facing note";
+          reviewNote.setCustomValidity(
+            reviewNote.required && reviewNote.value.trim().length < 2
+              ? "Enter at least two non-space characters explaining the rejection."
+              : ""
+          );
           requestControls.forEach(({ checkbox, editor, instruction, validateInstruction }) => {
             checkbox.disabled = !requestEnabled;
             editor.hidden = !requestEnabled || !checkbox.checked;
-            if (!requestEnabled) checkbox.checked = false;
+            checkbox.setAttribute("aria-expanded", String(!editor.hidden));
             instruction.required = requestEnabled && checkbox.checked;
             validateInstruction();
           });
         };
+        reviewNote.addEventListener("input", updateRequirements);
         decision.addEventListener("change", updateRequirements);
         updateRequirements();
       },
       async (formData) => {
         const payload = Object.fromEntries(formData.entries());
         payload.signature_accepted = formData.has("signature_accepted");
-        payload.review_requests = requestControls
-          .filter(({ checkbox }) => checkbox.checked)
-          .map(({ field, kind, instruction }) => ({
-            field,
-            kind: kind.value,
-            instruction: instruction.value.trim()
-          }));
-        if (payload.decision === "needs_information" && payload.review_requests.length === 0) {
+        const selectedRequests = payload.decision === "needs_information"
+          ? requestControls.filter(({ checkbox }) => checkbox.checked)
+          : [];
+        if (payload.decision === "needs_information" && selectedRequests.length === 0) {
           throw new Error("Select at least one field to request. If no changes are needed, choose Approve.");
         }
-        const incompleteInstruction = requestControls.find(({ checkbox, instruction }) =>
-          checkbox.checked && instruction.value.trim().length < 2
+        const incompleteInstruction = selectedRequests.find(({ instruction }) =>
+          instruction.value.trim().length < 2
         );
         if (incompleteInstruction) {
           incompleteInstruction.instruction.setCustomValidity(
@@ -6542,8 +6553,15 @@ async function openReporterReviewDialog(application, refresh) {
           );
           incompleteInstruction.instruction.focus();
           incompleteInstruction.instruction.reportValidity();
-          throw new Error("Complete the highlighted instruction before saving the review.");
+          throw new Error(
+            `Complete the instruction for “${incompleteInstruction.label}” before saving.`
+          );
         }
+        payload.review_requests = selectedRequests.map(({ field, kind, instruction }) => ({
+          field,
+          kind: kind.value,
+          instruction: instruction.value.trim()
+        }));
         await apiRequest(`admin/reporter-applications/${application.id}/review`, "POST", payload);
         await refresh();
       },
@@ -6602,9 +6620,13 @@ function addReviewRequestControl(container, field, label, actionKinds, requestCo
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.disabled = true;
-  toggleLabel.append(checkbox, makeElement("span", "", `Request update for ${label}`));
   const editor = makeElement("div", "admin-review-request-editor");
+  editor.id = `reporter-review-editor-${field}`;
   editor.hidden = true;
+  checkbox.setAttribute("aria-controls", editor.id);
+  checkbox.setAttribute("aria-expanded", "false");
+  toggleLabel.append(checkbox, makeElement("span", "", `Request update for ${label}`));
+
   let kind;
   if (actionKinds.length === 1) {
     kind = document.createElement("input");
@@ -6615,6 +6637,7 @@ function addReviewRequestControl(container, field, label, actionKinds, requestCo
       "admin-review-request-action",
       actionKinds[0] === "reupload" ? "Action: Reupload this document" : "Action: Correct this information"
     ));
+    editor.append(kind);
   } else {
     kind = document.createElement("select");
     actionKinds.forEach((value) => {
@@ -6624,21 +6647,27 @@ function addReviewRequestControl(container, field, label, actionKinds, requestCo
     actionLabel.append(kind);
     editor.append(actionLabel);
   }
+
   const instruction = document.createElement("textarea");
   instruction.id = `reporter-review-instruction-${field}`;
   instruction.rows = 3;
-  instruction.maxLength = 500;
   instruction.minLength = 2;
-  instruction.placeholder = "Tell the applicant exactly what to change or what the replacement must show";
+  instruction.maxLength = 500;
+  instruction.placeholder = actionKinds[0] === "reupload"
+    ? "Explain what is missing or unreadable and what the replacement must show"
+    : "State what is incorrect and the exact value or change the applicant should provide";
   const instructionLabel = makeElement("label", "admin-review-request-field", "Instructions for the applicant");
   instructionLabel.htmlFor = instruction.id;
   instructionLabel.append(instruction);
   const instructionHelp = makeElement(
     "small",
     "admin-review-request-help",
-    "Required for each selected field · 2–500 characters"
+    "Required for this field · 2–500 characters. Give one clear action and the expected result."
   );
+  instructionHelp.id = `reporter-review-instruction-help-${field}`;
+  instruction.setAttribute("aria-describedby", instructionHelp.id);
   editor.append(instructionLabel, instructionHelp);
+
   const validateInstruction = () => {
     instruction.setCustomValidity(
       instruction.required && instruction.value.trim().length < 2
@@ -6648,13 +6677,14 @@ function addReviewRequestControl(container, field, label, actionKinds, requestCo
   };
   checkbox.addEventListener("change", () => {
     editor.hidden = !checkbox.checked;
-    instruction.required = checkbox.checked;
+    checkbox.setAttribute("aria-expanded", String(!editor.hidden));
+    instruction.required = checkbox.checked && !checkbox.disabled;
     validateInstruction();
   });
   instruction.addEventListener("input", validateInstruction);
   controls.append(toggleLabel, editor);
   container.append(controls);
-  requestControls.push({ field, checkbox, editor, kind, instruction, validateInstruction });
+  requestControls.push({ field, label, checkbox, editor, kind, instruction, validateInstruction });
 }
 
 function openCredentialRevokeDialog(id, refresh) {

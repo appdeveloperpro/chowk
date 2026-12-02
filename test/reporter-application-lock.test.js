@@ -47,6 +47,10 @@ const onboardingIntegrityMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0101_reporter_onboarding_integrity.sql"),
   "utf8"
 );
+const reporterRoleUnificationMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0104_reporter_account_role_unification.sql"),
+  "utf8"
+);
 const positionSubmissionMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0102_reporter_position_submission_compatibility.sql"),
   "utf8"
@@ -55,12 +59,20 @@ const positionSubmissionRuntimeFix = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0106_reporter_position_submission_rpc.sql"),
   "utf8"
 );
-const reporterRoleUnificationMigration = fs.readFileSync(
-  path.join(__dirname, "../supabase/migrations/0104_reporter_account_role_unification.sql"),
-  "utf8"
-);
 const applicationDocumentsMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0015_reporter_application_documents.sql"),
+  "utf8"
+);
+const targetedResubmissionMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0037_targeted_reporter_application_resubmission.sql"),
+  "utf8"
+);
+const resubmissionWrapperMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0038_reporter_parent_and_permanent_address.sql"),
+  "utf8"
+);
+const reviewActionMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0107_reporter_review_action_constraints.sql"),
   "utf8"
 );
 const originalReporterSubmissionMigration = fs.readFileSync(
@@ -122,6 +134,13 @@ test("reporter onboarding migration targets the existing agreement RPC signature
   assert.doesNotMatch(onboardingIntegrityMigration, /public\.chow_accept_current_reporter_staff_role_agreement/);
 });
 
+test("reporter role migration uses the shared function patch helper", () => {
+  assert.match(
+    reporterRoleUnificationMigration,
+    /chowk_org_patch_newsroom_function\([\s\S]*chowk_workspace_transition_article/
+  );
+});
+
 test("reporter upload progress uses neutral info feedback without an i-prefix", () => {
   assert.match(reporterUi, /function showProgressMessage\(text\)/);
   assert.match(reporterUi, /showProgressMessage\(`Uploading/);
@@ -137,7 +156,7 @@ test("only administrator-requested updates can edit or replace application data"
   assert.doesNotMatch(reporterUi, /application\?\.status === "needs_information" \|\| application\?\.status === "rejected"/);
 });
 
-test("review requests give field-specific instruction feedback and only offer actionable updates", () => {
+test("review requests give field-specific guidance and only allow actionable updates", () => {
   const reviewStart = adminDashboard.indexOf("async function openReporterReviewDialog");
   const reviewEnd = adminDashboard.indexOf(
     "\nasync function openApprovedReporterPositionDialog",
@@ -147,15 +166,39 @@ test("review requests give field-specific instruction feedback and only offer ac
 
   assert.match(reviewDialog, /addReviewRequestControl\(row, field, label, \["correction"\]/);
   assert.match(reviewDialog, /addReviewRequestControl\(row, submittedDocument\.document_type, label, \["reupload"\]/);
-  assert.match(reviewDialog, /Complete the highlighted instruction before saving the review/);
   assert.match(adminDashboard, /Instructions for the applicant/);
-  assert.match(adminDashboard, /instruction\.required = checkbox\.checked/);
-  assert.match(reporterUi, /control\.required = request \? request\.kind !== "other" : !optionalFields\.has\(field\)/);
-  assert.doesNotMatch(reporterUi, /if \(\[\s*"preferred_language", "coverage_localities",\s*"experience_summary", "availability"\s*\]\.includes\(field\)\)/);
+  assert.match(adminDashboard, /instruction\.required = requestEnabled && checkbox\.checked/);
+  assert.match(adminDashboard, /Enter at least two non-space characters describing the requested change/);
+  assert.match(adminDashboard, /reviewNote\.required = decision\.value === "reject"/);
+  assert.match(server, /if \(decision === "rejected" && reviewNote\.length < 2\)/);
+  assert.doesNotMatch(reviewDialog, /\["correction",\s*"other"\]|\["reupload",\s*"other"\]/);
+  assert.match(server, /!\["correction", "reupload"\]\.includes\(item\.kind\)/);
+  assert.match(reviewActionMigration, /chowk_admin_review_reporter_application_scoped\(bigint,text,text,text,text,boolean,jsonb,bigint\)'::regprocedure/);
+  assert.match(reviewActionMigration, /not in \('correction', 'reupload'\)/);
+  assert.match(reviewActionMigration, /if decision = 'rejected'[\s\S]*?A clear applicant-facing note is required for a rejection/);
+  assert.match(reviewActionMigration, /request\.value ->> 'kind' is distinct from 'reupload'/);
+  assert.match(reviewActionMigration, /request\.value ->> 'kind' is distinct from 'correction'/);
+  assert.match(reporterUi, /This update request cannot be completed safely online/);
+  assert.match(positionMigration, /or coalesce\(requested_field ->> 'kind', ''\) not in \('correction', 'reupload', 'other'\)/);
+  assert.match(positionMigration, /if decision in \('rejected', 'needs_information'\)[\s\S]*?A clear applicant-facing note is required for this decision/);
+  assert.match(resubmissionWrapperMigration, /requested_names := array\([\s\S]*?No field-specific updates were requested/);
+  const migrationPatches = [...reviewActionMigration.matchAll(/\$original\$([\s\S]*?)\$original\$/g)]
+    .map((match) => match[1]);
+  assert.equal(migrationPatches.length, 4);
+  assert.ok(positionMigration.includes(migrationPatches[0]));
+  assert.ok(positionMigration.includes(migrationPatches[1]));
+  assert.ok(positionMigration.includes(migrationPatches[2]));
+  assert.ok(resubmissionWrapperMigration.includes(migrationPatches[3]));
+  assert.match(reviewActionMigration, /if position\(replacement_marker in definition\) = 0 then/);
 });
 
-test("reporter role migration tolerates formatting differences in the newsroom function", () => {
-  assert.match(reporterRoleUnificationMigration, /regexp_replace\([\s\S]*full_name[\s\S]*actor_name_value/);
+test("targeted resubmission keeps fields optional when the database permits blanks", () => {
+  assert.match(reporterUi, /const optionalFields = new Set\(\[\s*"preferred_language", "experience_summary",\s*"availability", "coverage_localities"/);
+  assert.match(reporterUi, /control\.required = !optionalFields\.has\(field\)/);
+  assert.match(targetedResubmissionMigration, /'preferred_language' = any\(requested_names\)[\s\S]*?length\(coalesce\(private_details ->> 'preferred_language', ''\)\) > 80/);
+  assert.match(targetedResubmissionMigration, /'coverage_localities' = any\(requested_names\)[\s\S]*?length\(trim\(private_details ->> 'coverage_localities'\)\) not between 2 and 1000/);
+  assert.match(targetedResubmissionMigration, /'experience_summary' = any\(requested_names\)[\s\S]*?length\(coalesce\(private_details ->> 'experience_summary', ''\)\) > 2000/);
+  assert.match(targetedResubmissionMigration, /'availability' = any\(requested_names\)[\s\S]*?length\(coalesce\(private_details ->> 'availability', ''\)\) > 120/);
 });
 
 test("review request de-duplication avoids the PL/pgSQL item variable ambiguity", () => {

@@ -1436,6 +1436,24 @@ function renderTargetedReporterResubmission(application) {
     return;
   }
 
+  const documentFields = new Set([
+    "profile_photo", "aadhaar_front", "aadhaar_back", "pan_card", "bank_proof"
+  ]);
+  const unsupportedAction = requests.find((request) =>
+    !request || typeof request !== "object" || Array.isArray(request)
+      || (documentFields.has(request.field)
+        ? request.kind !== "reupload"
+        : request.kind !== "correction")
+  );
+  if (unsupportedAction) {
+    applicationPanel.append(element(
+      "p",
+      "reporter-review-note",
+      "This update request cannot be completed safely online. Contact the administrator and ask them to resend it as a field correction or document reupload."
+    ));
+    return;
+  }
+
   const form = element("form", "reporter-form-grid");
   const requestedFields = new Map(requests.map((request) => [request.field, request]));
   const requestedNames = new Set(requestedFields.keys());
@@ -1512,7 +1530,7 @@ function renderTargetedReporterResubmission(application) {
   const addControl = (field, control, label) => {
     control.name = field;
     const request = requestedFields.get(field);
-    control.required = request ? request.kind !== "other" : !optionalFields.has(field);
+    control.required = !optionalFields.has(field);
     label.replaceChildren(fieldHeading(fieldLabels[field] || field.replaceAll("_", " "), control.required));
     label.append(control);
     if (request?.instruction) {

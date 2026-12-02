@@ -5621,10 +5621,7 @@ async function adminRoute(request, response, requestUrl, session) {
       const invalidRequest = reviewRequests.some((item) => {
         if (!item || typeof item !== "object" || Array.isArray(item)
             || !reviewableFields.has(item.field)
-            || !["correction", "reupload", "other"].includes(item.kind)
-            || typeof item.instruction !== "string"
-            || item.instruction.trim().length < 2
-            || item.instruction.trim().length > 500
+            || !["correction", "reupload"].includes(item.kind)
             || (item.kind === "reupload" && !documentFields.has(item.field))
             || (item.kind === "correction" && documentFields.has(item.field))
             || requestedFieldNames.has(item.field)) {
@@ -5634,7 +5631,15 @@ async function adminRoute(request, response, requestUrl, session) {
         return false;
       });
       if (invalidRequest) {
-        sendJson(response, 400, { error: "Each field request needs a unique supported field, action and 2-500 character instruction." });
+        sendJson(response, 400, { error: "Each field request needs a unique supported field and action." });
+        return;
+      }
+      if (reviewRequests.some((item) => typeof item.instruction !== "string"
+          || item.instruction.trim().length < 2
+          || item.instruction.trim().length > 500)) {
+        sendJson(response, 400, {
+          error: "Enter a clear instruction of 2–500 non-space characters for every requested field."
+        });
         return;
       }
       if (reviewRequests.length && decision !== "needs_information") {
@@ -5645,6 +5650,17 @@ async function adminRoute(request, response, requestUrl, session) {
         sendJson(response, 400, {
           error: "Select at least one field to request. If no changes are needed, choose Approve."
         });
+        return;
+      }
+      const reviewNote = typeof body.note === "string" ? body.note.trim() : "";
+      if (decision === "rejected" && reviewNote.length < 2) {
+        sendJson(response, 400, {
+          error: "Add a brief applicant-facing review note explaining the rejection."
+        });
+        return;
+      }
+      if (reviewNote.length > 1000) {
+        sendJson(response, 400, { error: "Keep the review note within 1,000 characters." });
         return;
       }
       const reporterPositionId = decision === "approved" ? Number(body.reporter_position_id) : null;
@@ -5659,7 +5675,7 @@ async function adminRoute(request, response, requestUrl, session) {
         body: {
           target_application: targetApplication,
           decision,
-          note: body.note || "",
+          note: reviewNote,
           signer_name: reviewerName,
           signer_designation: reviewerDesignation,
           signature_accepted: body.signature_accepted === true,

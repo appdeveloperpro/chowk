@@ -337,11 +337,11 @@ alter table public.staff_role_agreement_acceptances
     or acceptance_statement = 'I have reviewed and accept this Reporter job agreement.'
   );
 
-revoke all on function public.chow_accept_current_reporter_staff_role_agreement(uuid, text, text, text)
+revoke all on function public.chowk_accept_current_reporter_staff_role_agreement(uuid, text, text, text)
   from public, anon, authenticated;
-drop function if exists public.chow_accept_current_reporter_staff_role_agreement(uuid, text, text, text);
+drop function if exists public.chowk_accept_current_reporter_staff_role_agreement(uuid, text, text, text);
 
-create or replace function public.chow_accept_current_reporter_staff_role_agreement(
+create or replace function public.chowk_accept_current_reporter_staff_role_agreement(
   target_version uuid,
   target_sha256 text,
   target_rendered_content text,

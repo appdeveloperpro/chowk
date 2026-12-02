@@ -106,6 +106,18 @@ test("the active reporter submission chain replaces its stale compatibility func
   assert.doesNotMatch(reporterUi, /reporter_types|reporter_type_id/);
 });
 
+test("reporter onboarding migration targets the existing agreement RPC signature", () => {
+  assert.match(
+    onboardingIntegrityMigration,
+    /revoke all on function public\.chowk_accept_current_reporter_staff_role_agreement\(uuid, text, text, text\)/
+  );
+  assert.match(
+    onboardingIntegrityMigration,
+    /drop function if exists public\.chowk_accept_current_reporter_staff_role_agreement\(uuid, text, text, text\)/
+  );
+  assert.doesNotMatch(onboardingIntegrityMigration, /public\.chow_accept_current_reporter_staff_role_agreement/);
+});
+
 test("reporter upload progress uses neutral info feedback without an i-prefix", () => {
   assert.match(reporterUi, /function showProgressMessage\(text\)/);
   assert.match(reporterUi, /showProgressMessage\(`Uploading/);

@@ -1729,6 +1729,72 @@ function reporterApplicationDetailsError(details, partial = false) {
   return "";
 }
 
+function reporterApplicationDraftError(draft, userId) {
+  if (!draft || typeof draft !== "object" || Array.isArray(draft)
+      || !Number.isSafeInteger(draft.current_step)
+      || draft.current_step < 0 || draft.current_step > 3
+      || typeof draft.state_id !== "string"
+      || typeof draft.rto_office_id !== "string"
+      || !draft.private_details || typeof draft.private_details !== "object"
+      || Array.isArray(draft.private_details)
+      || !Array.isArray(draft.documents)
+      || draft.documents.length > 5) {
+    return "The application draft is incomplete or invalid.";
+  }
+
+  for (const id of [draft.state_id, draft.rto_office_id]) {
+    if (id && !/^[1-9][0-9]{0,18}$/.test(id)) {
+      return "Choose a valid state and district before saving this draft.";
+    }
+  }
+  if (draft.rto_office_id && !draft.state_id) {
+    return "Choose a state before saving a district.";
+  }
+
+  const allowedFields = new Set([
+    "emergency_contact_name", "father_first_name", "father_last_name",
+    "permanent_address_line1", "permanent_address_line2",
+    "permanent_address_city", "permanent_address_district",
+    "permanent_address_state", "permanent_address_postal_code",
+    "mobile_number", "date_of_birth", "emergency_contact_relationship",
+    "emergency_contact_phone", "blood_group", "masked_aadhaar_confirmed",
+    "document_processing_consent", "preferred_language", "coverage_area_id",
+    "coverage_localities", "experience_years", "experience_summary",
+    "bank_account_holder", "bank_name", "bank_account_number", "bank_ifsc"
+  ]);
+  if (Object.entries(draft.private_details).some(([field, value]) =>
+    !allowedFields.has(field)
+      || (typeof value !== "string" && typeof value !== "boolean")
+      || (typeof value === "string" && value.length > 4000)
+  )) {
+    return "The application draft contains an invalid field.";
+  }
+
+  const documentTypes = new Set([
+    "profile_photo", "aadhaar_front", "aadhaar_back", "pan_card", "bank_proof"
+  ]);
+  const seenDocuments = new Set();
+  for (const document of draft.documents) {
+    if (!document || typeof document !== "object" || Array.isArray(document)
+        || !documentTypes.has(document.document_type)
+        || seenDocuments.has(document.document_type)
+        || typeof document.storage_path !== "string"
+        || !document.storage_path.startsWith(`applications/${userId}/${document.document_type}/`)
+        || !new RegExp(`^applications/${userId}/${document.document_type}/[0-9a-f-]{36}\\.(jpg|png|pdf)$`).test(document.storage_path)
+        || typeof document.sha256 !== "string"
+        || !/^[a-f0-9]{64}$/.test(document.sha256)
+        || !["image/jpeg", "image/png", "application/pdf"].includes(document.mime_type)
+        || (document.document_type === "profile_photo" && !["image/jpeg", "image/png"].includes(document.mime_type))
+        || (document.mime_type === "image/jpeg" && !document.storage_path.endsWith(".jpg"))
+        || (document.mime_type === "image/png" && !document.storage_path.endsWith(".png"))
+        || (document.mime_type === "application/pdf" && !document.storage_path.endsWith(".pdf"))) {
+      return "A saved application document is invalid.";
+    }
+    seenDocuments.add(document.document_type);
+  }
+  return "";
+}
+
 function matchesMediaSignature(mimeType, bytes) {
   const startsWith = (...values) => values.every((value, index) => bytes[index] === value);
   if (mimeType === "image/jpeg") return startsWith(0xff, 0xd8, 0xff);
@@ -7639,6 +7705,91 @@ const server = http.createServer((request, response) => {
       }
       void (async () => {
         try {
+          if (requestUrl.pathname === "/api/reporter/application-draft") {
+            if (session.identity.role !== "subscriber") {
+              sendJson(response, 403, { error: "Only subscriber accounts can save a reporter application draft." });
+              return;
+            }
+            if (request.method === "GET") {
+              const result = await supabaseRequest(
+                "/rest/v1/rpc/chowk_reporter_get_application_draft",
+                { method: "POST", token: session.token }
+              );
+              sendJson(response, result.response.status, result.response.ok
+                ? { success: true, data: result.payload }
+                : { error: apiErrorMessage(result.payload, "The reporter application draft could not be loaded.") });
+              return;
+            }
+            if (request.method === "PUT") {
+              const body = await readJsonBody(request, 96 * 1024);
+              const draftError = reporterApplicationDraftError(body, session.identity.id);
+              if (draftError) {
+                sendJson(response, 400, { error: draftError });
+                return;
+              }
+              const result = await supabaseRequest(
+                "/rest/v1/rpc/chowk_reporter_save_application_draft",
+                {
+                  method: "POST",
+                  token: session.token,
+                  body: { target_draft: body }
+                }
+              );
+              sendJson(response, result.response.status, result.response.ok
+                ? { success: true }
+                : { error: apiErrorMessage(result.payload, "The reporter application draft could not be saved.") });
+              return;
+            }
+            if (request.method === "DELETE") {
+              const result = await supabaseRequest(
+                "/rest/v1/rpc/chowk_reporter_delete_application_draft",
+                { method: "POST", token: session.token }
+              );
+              if (!result.response.ok) {
+                sendJson(response, result.response.status, {
+                  error: apiErrorMessage(result.payload, "The reporter application draft could not be cleared.")
+                });
+                return;
+              }
+              const cleanupWarnings = [];
+              for (const document of result.payload?.documents || []) {
+                try {
+                  await removeReporterApplicationDocument(
+                    document.storage_path,
+                    session.identity.id,
+                    session.token,
+                    { allowMissing: true }
+                  );
+                } catch (error) {
+                  const queued = await supabaseRequest(
+                    "/rest/v1/rpc/chowk_queue_reporter_document_cleanup",
+                    {
+                      method: "POST",
+                      token: session.token,
+                      body: {
+                        target_user: session.identity.id,
+                        target_path: document.storage_path,
+                        target_reason: "upload_abandoned",
+                        target_error: error.message
+                      }
+                    }
+                  );
+                  if (!queued.response.ok) {
+                    sendJson(response, 502, {
+                      error: `${error.message} The uploaded document could not be queued for secure cleanup.`
+                    });
+                    return;
+                  }
+                  cleanupWarnings.push("One or more uploaded files were queued for secure cleanup.");
+                }
+              }
+              sendJson(response, 200, {
+                success: true,
+                data: { cleanup_warnings: cleanupWarnings }
+              });
+              return;
+            }
+          }
           const reporterPrint = requestUrl.pathname.match(/^\/api\/reporter\/credentials\/(\d+)\/print$/);
           if (reporterPrint && request.method === "GET") {
             const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_status", {

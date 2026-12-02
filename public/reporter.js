@@ -489,18 +489,68 @@ function renderApplicationForm(action, existing = null) {
   }
   applicationPanel.replaceChildren();
   applicationPanel.hidden = false;
+  const draftStatus = element(
+    "p",
+    "reporter-draft-status",
+    existing
+      ? "Your application draft was restored. Changes save automatically to your account."
+      : "Your draft saves automatically to your account. Documents upload privately after you confirm processing consent."
+  );
+  draftStatus.setAttribute("aria-live", "polite");
+  const clearDraftButton = element("button", "reporter-button secondary", "Clear saved draft");
+  clearDraftButton.type = "button";
+  clearDraftButton.hidden = !existing;
   applicationPanel.append(
     element("h2", "", "Reporter application"),
-    element("p", "reporter-card-copy", "Share your details, preferred reporting area and required documents. Your application is reviewed separately; your account remains a subscriber until onboarding is complete.")
+    element("p", "reporter-card-copy", "Share your details, preferred reporting area and required documents. Your application is reviewed separately; your account remains a subscriber until onboarding is complete."),
+    draftStatus,
+    clearDraftButton
   );
 
   const form = element("form", "reporter-form-grid");
   const applicationFiles = new Map();
+  const persistedDocuments = new Map();
+  const pendingDraftUploads = new Map();
+  const replacedDraftDocuments = new Map();
+  let draftSaveQueue = Promise.resolve();
+  let draftSaveTimer = null;
+  let draftRevision = 0;
+  let isClearingDraft = false;
+  clearDraftButton.addEventListener("click", async () => {
+    if (!window.confirm("Clear your saved application details and uploaded draft documents?")) return;
+    clearDraftButton.disabled = true;
+    isClearingDraft = true;
+    clearTimeout(draftSaveTimer);
+    draftRevision += 1;
+    const formControls = [...form.querySelectorAll("input, select, textarea, button")];
+    formControls.forEach((control) => { control.disabled = true; });
+    try {
+      await Promise.all([...pendingDraftUploads.values()].map(({ promise }) => promise.catch(() => {})));
+      await draftSaveQueue.catch(() => {});
+      const result = await request("/api/reporter/application-draft", "DELETE");
+      showMessage(
+        result.data?.cleanup_warnings?.length
+          ? "Your saved draft was cleared. Any remaining uploaded files were queued for secure cleanup."
+          : "Your saved application draft was cleared.",
+        true
+      );
+      await loadReporterDesk();
+    } catch (error) {
+      isClearingDraft = false;
+      formControls.forEach((control) => { control.disabled = false; });
+      showMessage(error.message);
+    } finally {
+      clearDraftButton.disabled = false;
+    }
+  });
   (existing?.documents || []).forEach((document) => {
     applicationFiles.set(document.document_type, document);
+    persistedDocuments.set(document.document_type, document);
   });
   let cropper = null;
-  let activeStep = 0;
+  let activeStep = Number.isSafeInteger(existing?.current_step)
+    ? Math.max(0, Math.min(existing.current_step, 3))
+    : 0;
   const steps = [];
   let updateSteps = () => {};
   const progress = element("ol", "reporter-form-progress");
@@ -609,10 +659,11 @@ function renderApplicationForm(action, existing = null) {
 
     const areaStep = addStep("Reporting area", "Choose an active State, District and coverage area. Your selection is reviewed before any assignment is made.");
     const states = (options.states || []).map((state) => ({ id: state.id, label: `${state.state_name} (${state.state_code})` }));
-    const stateSelect = addSelectField(areaStep, "State", "state_id", states, existing?.state?.id || "", "Choose a state");
+    const stateSelect = addSelectField(areaStep, "State", "state_id", states, existing?.state?.id || existing?.state_id || "", "Choose a state");
     highlightRequestedField("state_id", stateSelect);
-    const existingRto = (options.rtos || []).find((rto) => String(rto.id) === String(existing?.rto?.id || ""));
-    const rtoSelect = addSelectField(areaStep, "District", "rto_office_id", [], existing?.rto?.id || "", "Choose a state first");
+    const existingRtoId = existing?.rto?.id || existing?.rto_office_id || "";
+    const existingRto = (options.rtos || []).find((rto) => String(rto.id) === String(existingRtoId));
+    const rtoSelect = addSelectField(areaStep, "District", "rto_office_id", [], existingRtoId, "Choose a state first");
     highlightRequestedField("rto_office_id", rtoSelect);
     rtoSelect.disabled = true;
     const existingCoverageAreaId = existing?.private_details?.coverage_area_id || "";
@@ -644,7 +695,10 @@ function renderApplicationForm(action, existing = null) {
       input.placeholder = "Enter a preferred location";
       input.setAttribute("aria-label", "Preferred location");
       input.required = ["correction", "reupload"].includes(requestedFields.get("coverage_localities")?.kind);
-      input.addEventListener("input", validatePreferredLocations);
+      input.addEventListener("input", () => {
+        validatePreferredLocations();
+        scheduleDraftSave();
+      });
       const remove = element("button", "reporter-button secondary reporter-preferred-location-remove", "Remove");
       remove.type = "button";
       remove.setAttribute("aria-label", "Remove preferred location");
@@ -652,6 +706,7 @@ function renderApplicationForm(action, existing = null) {
         if (preferredLocationFields.children.length === 1) input.value = "";
         else row.remove();
         validatePreferredLocations();
+        scheduleDraftSave();
       });
       row.append(input, remove);
       preferredLocationFields.append(row);
@@ -734,6 +789,23 @@ function renderApplicationForm(action, existing = null) {
     documentsStep.append(privacyNote);
     const photoGroup = element("div", "reporter-field-full");
     cropper = createReporterPhotoCropper(photoGroup);
+    cropper.input.addEventListener("change", () => {
+      const file = cropper.input.files?.[0];
+      if (file) {
+        applicationFiles.set("profile_photo", file);
+        scheduleDraftSave();
+        if (!resubmitting && form.querySelector('[name="document_processing_consent"]').checked) {
+          saveDraftPhoto(file).catch((error) => {
+            draftStatus.textContent = `Draft photo could not be saved: ${error.message}`;
+            showMessage(error.message);
+          });
+        }
+      } else {
+        const savedDocument = persistedDocuments.get("profile_photo");
+        if (savedDocument) applicationFiles.set("profile_photo", savedDocument);
+        else applicationFiles.delete("profile_photo");
+      }
+    });
     cropper.input.required = resubmitting
       ? requestedFields.get("profile_photo")?.kind === "reupload"
       : !applicationFiles.has("profile_photo");
@@ -748,6 +820,7 @@ function renderApplicationForm(action, existing = null) {
       const label = element("label", "reporter-field reporter-field-full");
       const input = document.createElement("input");
       input.type = "file";
+      input.dataset.documentType = type;
       input.accept = "image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf";
       input.required = resubmitting
         ? requestedFields.get(type)?.kind === "reupload"
@@ -765,6 +838,12 @@ function renderApplicationForm(action, existing = null) {
         }
         input.setCustomValidity("");
         applicationFiles.set(type, file);
+        if (!resubmitting && form.querySelector('[name="document_processing_consent"]').checked) {
+          uploadDraftDocument(type, file).catch((error) => {
+            draftStatus.textContent = `Draft document could not be saved: ${error.message}`;
+            showMessage(error.message);
+          });
+        }
       });
       label.append(input, element("small", "reporter-field-help", helpText));
       if (applicationFiles.has(type) && requestedFields.get(type)?.kind !== "reupload") {
@@ -904,15 +983,29 @@ function renderApplicationForm(action, existing = null) {
       if (invalidField) invalidField.reportValidity();
       return !invalidField;
     };
-    nextButton.addEventListener("click", () => {
+    nextButton.addEventListener("click", async () => {
       if (!validateCurrentStep()) return;
-      activeStep = Math.min(activeStep + 1, steps.length - 1);
-      updateSteps();
-      applicationPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+      nextButton.disabled = true;
+      try {
+        if (activeStep === 2) await persistDraftDocuments();
+        activeStep = Math.min(activeStep + 1, steps.length - 1);
+        updateSteps();
+        await saveDraftNow();
+        applicationPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (error) {
+        draftStatus.textContent = `Draft could not be saved: ${error.message}`;
+        showMessage(error.message);
+      } finally {
+        nextButton.disabled = false;
+      }
     });
     backButton.addEventListener("click", () => {
       activeStep = Math.max(activeStep - 1, 0);
       updateSteps();
+      saveDraftNow().catch((error) => {
+        draftStatus.textContent = `Draft could not be saved: ${error.message}`;
+        showMessage(error.message);
+      });
     });
     updateSteps();
     if (resubmitting && existing?.review_note) {
@@ -926,6 +1019,195 @@ function renderApplicationForm(action, existing = null) {
   form.append(navigation);
   applicationPanel.append(form);
   attachReporterLiveValidation(form);
+  form.addEventListener("input", () => scheduleDraftSave());
+  form.addEventListener("change", (event) => {
+    if (event.target.name === "document_processing_consent" && event.target.checked) {
+      persistDraftDocuments(false).then(() => {
+        const selectedPhoto = cropper.input.files?.[0];
+        if (selectedPhoto) return saveDraftPhoto(selectedPhoto);
+      }).catch((error) => {
+        draftStatus.textContent = `Draft document could not be saved: ${error.message}`;
+        showMessage(error.message);
+      });
+    }
+    scheduleDraftSave(true).catch((error) => {
+      draftStatus.textContent = `Draft could not be saved: ${error.message}`;
+      showMessage(error.message);
+    });
+  });
+
+  function collectPrivateDetails(values) {
+    return {
+      emergency_contact_name: String(values.get("emergency_contact_name") || "").trim(),
+      father_first_name: String(values.get("father_first_name") || "").trim(),
+      father_last_name: String(values.get("father_last_name") || "").trim(),
+      permanent_address_line1: String(values.get("permanent_address_line1") || "").trim(),
+      permanent_address_line2: String(values.get("permanent_address_line2") || "").trim(),
+      permanent_address_city: String(values.get("permanent_address_city") || "").trim(),
+      permanent_address_district: String(values.get("permanent_address_district") || "").trim(),
+      permanent_address_state: String(values.get("permanent_address_state") || "").trim(),
+      permanent_address_postal_code: String(values.get("permanent_address_postal_code") || "").trim(),
+      mobile_number: String(values.get("mobile_number") || "").trim(),
+      date_of_birth: String(values.get("date_of_birth") || ""),
+      emergency_contact_relationship: String(values.get("emergency_contact_relationship") || "").trim(),
+      emergency_contact_phone: String(values.get("emergency_contact_phone") || "").trim(),
+      blood_group: String(values.get("blood_group") || "Prefer not to say"),
+      masked_aadhaar_confirmed: values.get("masked_aadhaar_confirmed") === "on",
+      document_processing_consent: values.get("document_processing_consent") === "on",
+      preferred_language: String(values.get("preferred_language") || "").trim(),
+      coverage_area_id: String(values.get("coverage_area_id") || ""),
+      coverage_localities: values.getAll("preferred_location")
+        .map((location) => String(location).trim())
+        .filter(Boolean)
+        .join("\n"),
+      experience_years: String(values.get("experience_years") || ""),
+      experience_summary: String(values.get("experience_summary") || "").trim(),
+      bank_account_holder: String(values.get("bank_account_holder") || "").trim(),
+      bank_name: String(values.get("bank_name") || "").trim(),
+      bank_account_number: String(values.get("bank_account_number") || "").replace(/\s/g, ""),
+      bank_ifsc: String(values.get("bank_ifsc") || "").trim().toUpperCase()
+    };
+  }
+
+  function collectDraft() {
+    const values = new FormData(form);
+    return {
+      current_step: activeStep,
+      state_id: String(values.get("state_id") || ""),
+      rto_office_id: String(values.get("rto_office_id") || ""),
+      private_details: collectPrivateDetails(values),
+      documents: [...persistedDocuments.values()]
+    };
+  }
+
+  async function cleanupReplacedDraftDocuments() {
+    for (const [type, oldDocument] of replacedDraftDocuments) {
+      const currentDocument = persistedDocuments.get(type);
+      if (!currentDocument || currentDocument.storage_path === oldDocument.storage_path) continue;
+      try {
+        await request("/api/reporter/application-documents", "DELETE", {
+          storage_path: oldDocument.storage_path,
+          reason: "replaced_document"
+        });
+        replacedDraftDocuments.delete(type);
+      } catch (error) {
+        draftStatus.textContent = `Draft saved, but an older uploaded file could not be cleaned up: ${error.message}`;
+      }
+    }
+  }
+
+  function enqueueDraftSave(revision) {
+    const operation = draftSaveQueue.catch(() => {}).then(async () => {
+      if (isClearingDraft || revision !== draftRevision) return;
+      draftStatus.textContent = "Saving your draft…";
+      await request("/api/reporter/application-draft", "PUT", collectDraft());
+      if (revision !== draftRevision) return;
+      draftStatus.textContent = "Draft saved to your account.";
+      clearDraftButton.hidden = false;
+      await cleanupReplacedDraftDocuments();
+    });
+    draftSaveQueue = operation;
+    return operation.catch((error) => {
+      if (revision === draftRevision) {
+        draftStatus.textContent = `Draft could not be saved: ${error.message}`;
+      }
+      throw error;
+    });
+  }
+
+  function scheduleDraftSave(immediate = false) {
+    if (resubmitting || isClearingDraft) return Promise.resolve();
+    clearTimeout(draftSaveTimer);
+    const revision = ++draftRevision;
+    draftStatus.textContent = "Unsaved changes…";
+    if (immediate) return enqueueDraftSave(revision);
+    draftSaveTimer = setTimeout(() => {
+      enqueueDraftSave(revision).catch(() => {});
+    }, 500);
+    return Promise.resolve();
+  }
+
+  function saveDraftNow() {
+    if (resubmitting || isClearingDraft) return Promise.resolve();
+    clearTimeout(draftSaveTimer);
+    return enqueueDraftSave(++draftRevision);
+  }
+
+  async function uploadDraftDocument(type, file) {
+    if (resubmitting) return;
+    const pending = pendingDraftUploads.get(type);
+    if (pending?.file === file) return pending.promise;
+    const previousDocument = persistedDocuments.get(type);
+    const promise = (async () => {
+      const uploaded = (await request("/api/reporter/application-documents", "POST", {
+        document_type: type,
+        mime_type: file.type,
+        file_base64: await readFileAsBase64(file)
+      })).data;
+      if (isClearingDraft || applicationFiles.get(type) !== file) {
+        await request("/api/reporter/application-documents", "DELETE", {
+          storage_path: uploaded.storage_path,
+          reason: "upload_abandoned"
+        });
+        return;
+      }
+      applicationFiles.set(type, uploaded);
+      persistedDocuments.set(type, uploaded);
+      const input = type === "profile_photo"
+        ? cropper.input
+        : form.querySelector(`[data-document-type="${type}"]`);
+      if (input) {
+        input.required = false;
+        updateFieldHeading(input);
+      }
+      if (previousDocument && previousDocument.storage_path !== uploaded.storage_path) {
+        replacedDraftDocuments.set(type, previousDocument);
+      }
+      await saveDraftNow();
+    })();
+    pendingDraftUploads.set(type, { file, promise });
+    promise.finally(() => {
+      if (pendingDraftUploads.get(type)?.promise === promise) pendingDraftUploads.delete(type);
+    }).catch(() => {});
+    return promise;
+  }
+
+  async function saveDraftPhoto(sourceFile) {
+    let croppedPhoto;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (cropper.input.files?.[0] !== sourceFile) return;
+      try {
+        croppedPhoto = await cropper.file();
+        break;
+      } catch (error) {
+        if (!error.message.startsWith("Wait for the photo crop preview")) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    if (!croppedPhoto) {
+      throw new Error("The photo crop preview did not finish loading. Try selecting the photo again.");
+    }
+    if (cropper.input.files?.[0] !== sourceFile) return;
+    applicationFiles.set("profile_photo", croppedPhoto);
+    await uploadDraftDocument("profile_photo", croppedPhoto);
+  }
+
+  async function persistDraftDocuments(includePhoto = true) {
+    if (resubmitting || !form.querySelector('[name="document_processing_consent"]').checked) return;
+    const pending = [];
+    for (const type of ["aadhaar_front", "aadhaar_back", "pan_card", "bank_proof"]) {
+      const file = applicationFiles.get(type);
+      if (file instanceof File) pending.push(uploadDraftDocument(type, file));
+    }
+    const photoInputFile = cropper.input.files?.[0];
+    if (includePhoto && photoInputFile) {
+      pending.push(saveDraftPhoto(photoInputFile));
+    }
+    for (const [type, upload] of pendingDraftUploads) {
+      if (!pending.some((promise) => promise === upload.promise)) pending.push(upload.promise);
+    }
+    await Promise.all(pending);
+  }
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -993,7 +1275,10 @@ function renderApplicationForm(action, existing = null) {
     const cleanupErrors = [];
     let applicationSubmitted = false;
     try {
-      if (cropper.input.files?.length) {
+      if (!resubmitting) {
+        await persistDraftDocuments(false);
+        await saveDraftNow();
+      } else if (cropper.input.files?.length) {
         applicationFiles.set("profile_photo", await cropper.file());
       }
       for (const documentType of ["profile_photo", "aadhaar_front", "aadhaar_back", "pan_card", "bank_proof"]) {
@@ -1011,6 +1296,8 @@ function renderApplicationForm(action, existing = null) {
           })).data;
           uploadedDocuments.push(uploaded);
           newlyUploadedDocuments.push(uploaded);
+        } else if (!resubmitting) {
+          uploadedDocuments.push(file);
         }
       }
       const payload = {
@@ -1018,36 +1305,7 @@ function renderApplicationForm(action, existing = null) {
         state_id: values.get("state_id"),
         rto_office_id: values.get("rto_office_id"),
         application_id: existing?.id || null,
-        private_details: {
-          emergency_contact_name: String(values.get("emergency_contact_name") || "").trim(),
-          father_first_name: String(values.get("father_first_name") || "").trim(),
-          father_last_name: String(values.get("father_last_name") || "").trim(),
-          permanent_address_line1: String(values.get("permanent_address_line1") || "").trim(),
-          permanent_address_line2: String(values.get("permanent_address_line2") || "").trim(),
-          permanent_address_city: String(values.get("permanent_address_city") || "").trim(),
-          permanent_address_district: String(values.get("permanent_address_district") || "").trim(),
-          permanent_address_state: String(values.get("permanent_address_state") || "").trim(),
-          permanent_address_postal_code: String(values.get("permanent_address_postal_code") || "").trim(),
-          mobile_number: String(values.get("mobile_number") || "").trim(),
-          date_of_birth: String(values.get("date_of_birth") || ""),
-          emergency_contact_relationship: String(values.get("emergency_contact_relationship") || "").trim(),
-          emergency_contact_phone: String(values.get("emergency_contact_phone") || "").trim(),
-          blood_group: String(values.get("blood_group") || "Prefer not to say"),
-          masked_aadhaar_confirmed: values.get("masked_aadhaar_confirmed") === "on",
-          document_processing_consent: values.get("document_processing_consent") === "on",
-          preferred_language: String(values.get("preferred_language") || "").trim(),
-          coverage_area_id: String(values.get("coverage_area_id") || ""),
-          coverage_localities: values.getAll("preferred_location")
-            .map((location) => String(location).trim())
-            .filter(Boolean)
-            .join("\n"),
-          experience_years: String(values.get("experience_years") || ""),
-          experience_summary: String(values.get("experience_summary") || "").trim(),
-          bank_account_holder: String(values.get("bank_account_holder") || "").trim(),
-          bank_name: String(values.get("bank_name") || "").trim(),
-          bank_account_number: String(values.get("bank_account_number") || "").replace(/\s/g, ""),
-          bank_ifsc: String(values.get("bank_ifsc") || "").trim().toUpperCase()
-        }
+        private_details: collectPrivateDetails(values)
       };
       payload.application_documents = uploadedDocuments;
       await request("/api/reporter/applications", "POST", payload);
@@ -1852,7 +2110,9 @@ function renderStatus() {
       "reporter-next-step",
       "This application was not approved. Editing and resubmission are unavailable unless an administrator requests specific updates."
     ));
-  } else if (!application && identity.role === "subscriber") renderApplicationForm("new");
+  } else if (!application && identity.role === "subscriber") {
+    renderApplicationForm("new", reporterData.draft || null);
+  }
   else {
     applicationPanel.replaceChildren();
     applicationPanel.hidden = true;
@@ -1984,13 +2244,17 @@ async function loadReporterDesk() {
       element("h2", "", `Welcome, ${identity.name || identity.email}`),
       element("p", "reporter-card-copy", `Account role: ${identity.role}. Reporter access is activated only after application approval and required onboarding acknowledgements.`)
     );
-    const [optionResult, statusResult, agreementResult] = await Promise.all([
+    const draftRequest = identity.role === "subscriber"
+      ? request("/api/reporter/application-draft")
+      : Promise.resolve({ data: null });
+    const [optionResult, statusResult, agreementResult, draftResult] = await Promise.all([
       request("/api/reporter/options"),
       request("/api/reporter/status"),
-      request("/api/reporter/staff-agreement").catch((error) => ({ error: error.message }))
+      request("/api/reporter/staff-agreement").catch((error) => ({ error: error.message })),
+      draftRequest
     ]);
     options = optionResult.data || {};
-    reporterData = statusResult.data || {};
+    reporterData = { ...(statusResult.data || {}), draft: draftResult.data || null };
     reporterJobAgreement = agreementResult.data?.agreement || null;
     reporterJobAgreementError = agreementResult.error || "";
     renderStatus();

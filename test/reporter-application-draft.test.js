@@ -1,0 +1,41 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const migration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0103_reporter_application_drafts.sql"),
+  "utf8"
+);
+const server = fs.readFileSync(path.join(__dirname, "../src/server.js"), "utf8");
+const reporterUi = fs.readFileSync(path.join(__dirname, "../public/reporter.js"), "utf8");
+
+test("reporter drafts are private and scoped to the signed-in subscriber", () => {
+  assert.match(migration, /create table public\.reporter_application_drafts/);
+  assert.match(migration, /alter table public\.reporter_application_drafts enable row level security/);
+  assert.match(migration, /revoke all on public\.reporter_application_drafts from anon, authenticated/);
+  assert.match(migration, /where id = applicant and role = 'subscriber'/);
+  assert.match(migration, /pg_advisory_xact_lock/);
+  assert.match(migration, /after insert on public\.reporter_applications/);
+  assert.match(migration, /delete from public\.reporter_application_drafts\s+where user_id = new\.user_id/);
+});
+
+test("reporter drafts restore values and progress and autosave edits", () => {
+  assert.match(reporterUi, /request\("\/api\/reporter\/application-draft"\)/);
+  assert.match(reporterUi, /form\.addEventListener\("input", \(\) => scheduleDraftSave\(\)\)/);
+  assert.match(reporterUi, /current_step: activeStep/);
+  assert.match(reporterUi, /existing\?\.current_step/);
+  assert.match(reporterUi, /renderApplicationForm\("new", reporterData\.draft \|\| null\)/);
+  assert.match(reporterUi, /request\("\/api\/reporter\/application-draft", "PUT"/);
+  assert.match(server, /chowk_reporter_save_application_draft/);
+});
+
+test("uploaded draft files are account-validated and cleared securely", () => {
+  assert.match(server, /function reporterApplicationDraftError/);
+  assert.match(server, /applications\/\$\{userId\}\/\$\{document\.document_type\}/);
+  assert.match(migration, /bucket_id = 'chowk-reporter-applications'/);
+  assert.match(server, /chowk_reporter_delete_application_draft/);
+  assert.match(server, /target_reason: "upload_abandoned"/);
+  assert.match(server, /await removeReporterApplicationDocument/);
+  assert.match(reporterUi, /Clear saved draft/);
+});

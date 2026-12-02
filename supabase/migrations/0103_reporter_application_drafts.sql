@@ -1,6 +1,6 @@
 begin;
 
-create table public.reporter_application_drafts (
+create table if not exists public.reporter_application_drafts (
   user_id uuid primary key references public.profiles(id) on delete cascade,
   draft jsonb not null check (jsonb_typeof(draft) = 'object'),
   updated_at timestamptz not null default now()
@@ -25,6 +25,8 @@ $$;
 revoke all on function public.chowk_lock_reporter_application_draft()
   from public, anon, authenticated;
 
+drop trigger if exists chowk_lock_reporter_application_draft
+  on public.reporter_applications;
 create trigger chowk_lock_reporter_application_draft
   before insert on public.reporter_applications
   for each row execute function public.chowk_lock_reporter_application_draft();
@@ -44,6 +46,8 @@ $$;
 revoke all on function public.chowk_clear_reporter_application_draft_after_submission()
   from public, anon, authenticated;
 
+drop trigger if exists chowk_clear_reporter_application_draft_after_submission
+  on public.reporter_applications;
 create trigger chowk_clear_reporter_application_draft_after_submission
   after insert on public.reporter_applications
   for each row execute function public.chowk_clear_reporter_application_draft_after_submission();

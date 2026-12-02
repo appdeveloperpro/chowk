@@ -12,11 +12,13 @@ const reporterUi = fs.readFileSync(path.join(__dirname, "../public/reporter.js")
 const reporterCss = fs.readFileSync(path.join(__dirname, "../public/reporter.css"), "utf8");
 
 test("reporter drafts are private and scoped to the signed-in subscriber", () => {
-  assert.match(migration, /create table public\.reporter_application_drafts/);
+  assert.match(migration, /create table if not exists public\.reporter_application_drafts/);
   assert.match(migration, /alter table public\.reporter_application_drafts enable row level security/);
   assert.match(migration, /revoke all on public\.reporter_application_drafts from anon, authenticated/);
   assert.match(migration, /where id = applicant and role = 'subscriber'/);
   assert.match(migration, /pg_advisory_xact_lock/);
+  assert.match(migration, /drop trigger if exists chowk_lock_reporter_application_draft[\s\S]*?create trigger chowk_lock_reporter_application_draft/);
+  assert.match(migration, /drop trigger if exists chowk_clear_reporter_application_draft_after_submission[\s\S]*?create trigger chowk_clear_reporter_application_draft_after_submission/);
   assert.match(migration, /after insert on public\.reporter_applications/);
   assert.match(migration, /delete from public\.reporter_application_drafts\s+where user_id = new\.user_id/);
 });

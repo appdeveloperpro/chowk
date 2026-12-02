@@ -110,6 +110,11 @@
   outline: 2px solid rgb(255 105 11 / 16%);
 }
 
+.policy-field {
+  display: grid;
+  gap: 8px;
+}
+
 .policy-label {
   display: flex;
   align-items: flex-start;
@@ -129,13 +134,20 @@
 }
 
 .policy-links {
-  display: grid;
-  gap: 5px;
-  margin: -8px 0 0;
-  padding-left: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
   color: #625b53;
   font-size: 11px;
-  line-height: 1.65;
+  line-height: 1.5;
+  list-style: none;
+}
+
+.policy-links li {
+  white-space: nowrap;
 }
 
 .policy-links a {

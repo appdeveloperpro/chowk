@@ -2278,14 +2278,34 @@ function currentCredentialStatus(credential) {
 }
 
 async function loadReporterDesk() {
+  let sessionResult;
   try {
-    const sessionResult = await request("/api/auth/session");
-    identity = sessionResult.identity;
-    sessionPanel.className = "reporter-card";
-    sessionPanel.replaceChildren(
-      element("h2", "", `Welcome, ${identity.name || identity.email}`),
-      element("p", "reporter-card-copy", `Account role: ${identity.role}. Reporter access is activated only after application approval and required onboarding acknowledgements.`)
-    );
+    sessionResult = await request("/api/auth/session");
+  } catch (error) {
+    if (error.message === "Sign in to access your reporter account.") {
+      const signInLink = element("a", "reporter-button", "Sign in or create an account");
+      signInLink.href = "/auth?mode=login";
+      renderReporterDeskFailure("Sign in to continue", error.message, signInLink);
+    } else {
+      const retry = element("button", "reporter-button", "Try again");
+      retry.type = "button";
+      retry.addEventListener("click", () => void loadReporterDesk());
+      renderReporterDeskFailure(
+        "We couldn't check your account",
+        `Please check your connection and try again. ${error.message}`,
+        retry
+      );
+    }
+    return;
+  }
+
+  identity = sessionResult.identity;
+  sessionPanel.className = "reporter-card";
+  sessionPanel.replaceChildren(
+    element("h2", "", `Welcome, ${identity.name || identity.email}`),
+    element("p", "reporter-card-copy", `Account role: ${identity.role}. Reporter access is activated only after application approval and required onboarding acknowledgements.`)
+  );
+  try {
     const draftRequest = identity.role === "subscriber"
       ? request("/api/reporter/application-draft")
       : Promise.resolve({ data: null });
@@ -2302,16 +2322,32 @@ async function loadReporterDesk() {
     renderStatus();
     renderCredentials();
   } catch (error) {
-    sessionPanel.className = "reporter-card";
-    sessionPanel.replaceChildren(
-      element("h2", "", "Sign in to continue"),
-      element("p", "reporter-card-copy", error.message),
-      Object.assign(element("a", "reporter-button", "Sign in or create an account"), {
-        href: "/auth?mode=login"
-      })
+    const missingDraftFunction = /chowk_reporter_get_application_draft|schema cache/i.test(error.message);
+    const retry = element("button", "reporter-button", "Try again");
+    retry.type = "button";
+    retry.addEventListener("click", () => void loadReporterDesk());
+    renderReporterDeskFailure(
+      missingDraftFunction ? "Reporter application service unavailable" : "We couldn't load your reporter desk",
+      missingDraftFunction
+        ? "You are signed in, but the reporter draft service is not ready on this site. Please try again later."
+        : `You are signed in, but we couldn't load your reporter information. ${error.message}`,
+      retry
     );
-    if (error.message !== "Sign in to access your reporter account.") showMessage(error.message);
   }
+}
+
+function renderReporterDeskFailure(title, description, action) {
+  sessionPanel.className = "reporter-card reporter-session-notice";
+  const actions = element("div", "reporter-session-actions");
+  actions.append(action);
+  sessionPanel.replaceChildren(
+    element("h2", "", title),
+    element("p", "reporter-card-copy", description),
+    actions
+  );
+  applicationPanel.hidden = true;
+  statusPanel.hidden = true;
+  credentialsPanel.hidden = true;
 }
 
 loadReporterDesk();

@@ -9,6 +9,7 @@ const migration = fs.readFileSync(
 );
 const server = fs.readFileSync(path.join(__dirname, "../src/server.js"), "utf8");
 const reporterUi = fs.readFileSync(path.join(__dirname, "../public/reporter.js"), "utf8");
+const reporterCss = fs.readFileSync(path.join(__dirname, "../public/reporter.css"), "utf8");
 
 test("reporter drafts are private and scoped to the signed-in subscriber", () => {
   assert.match(migration, /create table public\.reporter_application_drafts/);
@@ -35,6 +36,14 @@ test("remaining application documents upload concurrently with visible progress 
   assert.match(reporterUi, /Uploaded \$\{completedUploads\} of \$\{remainingUploads\} remaining documents/);
   assert.match(reporterUi, /90_000\)\)\.data/);
   assert.match(server, /AbortSignal\.timeout\(Math\.max\(apiTimeoutMs, 60_000\)\)/);
+});
+
+test("reporter desk distinguishes sign-in failures and styles its centered actions", () => {
+  assert.match(reporterUi, /error\.message === "Sign in to access your reporter account\."/);
+  assert.match(reporterUi, /Reporter application service unavailable/);
+  assert.match(reporterUi, /renderReporterDeskFailure/);
+  assert.match(reporterCss, /\.reporter-session-actions[\s\S]*justify-content: center/);
+  assert.match(reporterCss, /\.reporter-button \{[\s\S]*text-decoration: none/);
 });
 
 test("uploaded draft files are account-validated and cleared securely", () => {

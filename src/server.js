@@ -1035,6 +1035,26 @@ async function userHasOrganizationCapability(token, permission) {
   return result.payload === true;
 }
 
+async function userHasActiveReporterAccess(token, userId) {
+  const result = await supabaseRequest("/rest/v1/rpc/chowk_user_has_active_reporter_access", {
+    method: "POST",
+    token,
+    body: { target_user: userId }
+  });
+  if (!result.response.ok) {
+    throw new Error(apiErrorMessage(result.payload, "Reporter access could not be verified."));
+  }
+  return result.payload === true;
+}
+
+async function workspaceRoleForSession(session) {
+  if (session.identity.role === "subscriber"
+      && await userHasActiveReporterAccess(session.token, session.identity.id)) {
+    return "reporter";
+  }
+  return session.identity.role;
+}
+
 async function requireWorkspaceSession(request, response) {
   try {
     const session = await getSession(request, response, userCookie)
@@ -2745,7 +2765,7 @@ async function adminRoute(request, response, requestUrl, session) {
     }
 
     if (pathname === "/api/admin/reporter-coverage" && request.method === "GET") {
-      const [assignments, locations, staff] = await Promise.all([
+      const [assignments, locations, staff, reporterRoleAssignments] = await Promise.all([
         supabaseRequestAll(
           "/rest/v1/user_coverage_assignments?select=id,user_id,region_id,zone_id,district_id,city_id,coverage_area_id,include_descendants,valid_from,valid_to&order=valid_from.desc,id.desc",
           { token }
@@ -2755,23 +2775,46 @@ async function adminRoute(request, response, requestUrl, session) {
           { token }
         ),
         supabaseRequestAll(
-          "/rest/v1/profiles?select=id,email,full_name,role&role=in.(reporter,moderator,editor)&order=full_name.asc,id.asc",
+          "/rest/v1/profiles?select=id,email,full_name,role&role=in.(moderator,editor)&order=full_name.asc,id.asc",
+          { token }
+        ),
+        supabaseRequestAll(
+          "/rest/v1/staff_role_assignments?select=user_id&role_key_snapshot=eq.reporter&status=eq.active&order=user_id.asc",
           { token }
         )
       ]);
-      const failed = [assignments, locations, staff].find((result) => !result.response.ok);
+      const failed = [assignments, locations, staff, reporterRoleAssignments]
+        .find((result) => !result.response.ok);
       if (failed) {
         sendJson(response, failed.response.status, {
           error: apiErrorMessage(failed.payload, "Reporter coverage could not be loaded.")
         });
         return;
       }
+      const reporterIds = [...new Set((reporterRoleAssignments.payload || [])
+        .map((assignment) => assignment.user_id)
+        .filter((userId) => typeof userId === "string"))];
+      let reporterProfiles = [];
+      if (reporterIds.length) {
+        const reporterProfilesResult = await supabaseRequestAll(
+          `/rest/v1/profiles?select=id,email,full_name,role&id=in.(${reporterIds.map(encodeURIComponent).join(",")})`,
+          { token }
+        );
+        if (!reporterProfilesResult.response.ok) {
+          sendJson(response, reporterProfilesResult.response.status, {
+            error: apiErrorMessage(reporterProfilesResult.payload, "Reporter coverage could not be loaded.")
+          });
+          return;
+        }
+        reporterProfiles = (reporterProfilesResult.payload || [])
+          .map((profile) => ({ ...profile, workspace_role: "reporter" }));
+      }
       sendJson(response, 200, {
         success: true,
         data: {
           assignments: assignments.payload,
           locations: locations.payload,
-          staff: staff.payload
+          staff: [...(staff.payload || []), ...reporterProfiles]
         }
       });
       return;
@@ -2828,7 +2871,7 @@ async function adminRoute(request, response, requestUrl, session) {
           { token }
         ),
         supabaseRequestAll(
-          "/rest/v1/profiles?select=id,email,full_name,phone,role,created_at&role=in.(reporter,moderator,editor,subscriber)&order=full_name.asc,id.asc",
+          "/rest/v1/profiles?select=id,email,full_name,phone,role,created_at&role=in.(moderator,editor,subscriber)&order=full_name.asc,id.asc",
           { token }
         ),
         supabaseRequestAll(
@@ -4682,12 +4725,16 @@ async function adminRoute(request, response, requestUrl, session) {
     }
 
     if (pathname === "/api/admin/opinion-options" && request.method === "GET") {
-      const [profiles, contributors, categories] = await Promise.all([
-        supabaseRequest("/rest/v1/profiles?select=id,full_name,email,role&role=in.(reporter,moderator,editor,publisher,admin,super_admin)&order=full_name.asc&limit=500", { token }),
+      const [profiles, reporterRoleAssignments, contributors, categories] = await Promise.all([
+        supabaseRequest("/rest/v1/profiles?select=id,full_name,email,role&role=in.(moderator,editor,publisher,admin,super_admin)&order=full_name.asc&limit=500", { token }),
+        supabaseRequestAll(
+          "/rest/v1/staff_role_assignments?select=user_id&role_key_snapshot=eq.reporter&status=eq.active&order=user_id.asc",
+          { token }
+        ),
         supabaseRequest("/rest/v1/newsroom_contributors?select=id,profile_id,display_name,slug,contributor_type,is_active&is_active=eq.true&order=display_name.asc&limit=500", { token }),
         supabaseRequest("/rest/v1/categories?select=id,name&is_active=eq.true&order=name.asc&limit=500", { token })
       ]);
-      for (const result of [profiles, contributors, categories]) {
+      for (const result of [profiles, reporterRoleAssignments, contributors, categories]) {
         if (!result.response.ok) {
           sendJson(response, result.response.status, {
             error: apiErrorMessage(result.payload, "Opinion management options could not be loaded.")
@@ -4695,10 +4742,27 @@ async function adminRoute(request, response, requestUrl, session) {
           return;
         }
       }
+      const reporterIds = [...new Set((reporterRoleAssignments.payload || [])
+        .map((assignment) => assignment.user_id)
+        .filter((userId) => typeof userId === "string"))];
+      let reporterProfiles = [];
+      if (reporterIds.length) {
+        const reporterProfilesResult = await supabaseRequestAll(
+          `/rest/v1/profiles?select=id,full_name,email,role&id=in.(${reporterIds.map(encodeURIComponent).join(",")})`,
+          { token }
+        );
+        if (!reporterProfilesResult.response.ok) {
+          sendJson(response, reporterProfilesResult.response.status, {
+            error: apiErrorMessage(reporterProfilesResult.payload, "Opinion management options could not be loaded.")
+          });
+          return;
+        }
+        reporterProfiles = reporterProfilesResult.payload || [];
+      }
       sendJson(response, 200, {
         success: true,
         data: {
-          staff: profiles.payload || [],
+          staff: [...(profiles.payload || []), ...reporterProfiles],
           contributors: contributors.payload || [],
           categories: categories.payload || []
         }
@@ -6106,7 +6170,7 @@ async function adminRoute(request, response, requestUrl, session) {
         });
         return;
       }
-      if (profile.payload[0].role !== "reporter") {
+      if (!await userHasActiveReporterAccess(token, reporterAssignmentItem[1])) {
         sendJson(response, 409, {
           error: "Reporter access is granted only after the applicant completes the reporter onboarding steps."
         });
@@ -6705,7 +6769,7 @@ async function workspaceRoute(request, response, requestUrl, session) {
       sendJson(response, 403, { error: "Cross-origin request rejected." });
       return;
     }
-    const role = identity.role;
+    const role = await workspaceRoleForSession(session);
     const pathname = requestUrl.pathname;
     const requiredModule = pathname.startsWith("/api/workspace/media")
       || pathname.startsWith("/api/workspace/assets") ? "media"
@@ -8286,8 +8350,16 @@ const server = http.createServer((request, response) => {
   }
 
   if (requestUrl.pathname === "/api/workspace/session" && request.method === "GET") {
-    void requireWorkspaceSession(request, response).then((session) => {
-      if (session) sendJson(response, 200, { identity: session.identity });
+    void (async () => {
+      const session = await requireWorkspaceSession(request, response);
+      if (!session) return;
+      const workspaceRole = await workspaceRoleForSession(session);
+      sendJson(response, 200, {
+        identity: { ...session.identity, workspace_role: workspaceRole }
+      });
+    })().catch((error) => {
+      console.error("Could not verify newsroom workspace role:", error.message);
+      sendJson(response, 503, { error: "Newsroom workspace access is temporarily unavailable." });
     });
     return;
   }
@@ -8728,12 +8800,13 @@ const server = http.createServer((request, response) => {
         response.end();
         return;
       }
-      if (!["reporter", "moderator", "editor", "publisher", "admin", "super_admin"].includes(session.identity.role)) {
+      const workspaceRole = await workspaceRoleForSession(session);
+      if (!["reporter", "moderator", "editor", "publisher", "admin", "super_admin"].includes(workspaceRole)) {
         response.writeHead(302, { Location: "/reporter", "Cache-Control": "no-store" });
         response.end();
         return;
       }
-      if (["moderator", "editor"].includes(session.identity.role)) {
+      if (["moderator", "editor"].includes(workspaceRole)) {
         const agreementReview = await supabaseRequest(
           "/rest/v1/rpc/chowk_staff_must_review_current_agreement",
           { method: "POST", token: session.token, body: {} }

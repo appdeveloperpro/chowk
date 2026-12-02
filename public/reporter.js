@@ -1937,6 +1937,8 @@ function renderStatus() {
   statusPanel.hidden = false;
   const application = reporterData.application;
   const reporter = reporterData.reporter;
+  const hasReporterAccess = application?.status === "active"
+    && reporter?.assignments?.some((assignment) => !assignment.effective_to);
   if (!application && !reporter) {
     if (identity.role === "subscriber") {
       statusPanel.hidden = true;
@@ -1951,7 +1953,7 @@ function renderStatus() {
     return;
   }
   statusPanel.append(element("h2", "", reporter ? "Reporter profile" : "Reporter application progress"));
-  if (reporter && identity.role === "reporter") {
+  if (hasReporterAccess) {
     const deskLink = element("a", "reporter-button", "Open story submission desk");
     deskLink.href = "/workspace";
     statusPanel.append(deskLink);
@@ -2013,10 +2015,10 @@ function renderStatus() {
       {
         label: "Reporter access",
         state: isRejected ? "not-applicable"
-          : identity.role === "reporter" && application.status === "active" ? "complete"
+          : hasReporterAccess ? "complete"
             : application.status === "approved" ? "current" : "waiting",
         detail: isRejected ? "Not applicable"
-          : identity.role === "reporter" && application.status === "active" ? "Active"
+          : hasReporterAccess ? "Active"
             : application.status === "approved" ? "After letter acceptance" : "After onboarding"
       }
     ];

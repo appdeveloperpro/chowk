@@ -10,7 +10,7 @@ const siteHeaderMarkup = `
         <button class="icon-button" type="button" aria-label="खोजें" id="search-toggle" aria-expanded="false" aria-controls="search-form">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.4"></circle><path d="m16 16 4.2 4.2"></path></svg>
         </button>
-        <a class="login-button reporter-entry" href="/reporter">रिपोर्टर</a>
+        <a class="login-button reporter-entry" href="/reporter">Become a reporter</a>
         <a class="login-button" href="/auth?mode=login">लॉगिन</a>
         <a class="join-button" href="/auth?mode=register">जुड़ें <span aria-hidden="true">↗</span></a>
       </div>
@@ -24,7 +24,7 @@ const siteHeaderMarkup = `
       <div class="page-width nav-items">
         <a class="nav-link" data-site-nav="home" href="/">होम</a>
         <a class="nav-link" data-site-nav="media" href="/chowk-patrika">चौक मीडिया</a>
-        <a class="nav-link" data-site-nav="reporter" href="/reporter">रिपोर्टर पोर्टल</a>
+        <a class="nav-link" data-site-nav="reporter" href="/reporter">Become a reporter</a>
         <a class="nav-link" data-site-nav="legal" href="/legal">नीतियां</a>
       </div>
     </nav>
@@ -53,7 +53,7 @@ const siteFooterMarkup = `
         <h2>जानकारी</h2>
         <a href="/legal">कानूनी नीतियां</a>
         <a href="/legal/corrections-takedown-grievance">सुधार और शिकायत नीति</a>
-        <a href="/reporter">रिपोर्टर पोर्टल</a>
+        <a href="/reporter">Become a reporter</a>
       </nav>
       <nav class="footer-links" aria-label="अकाउंट">
         <h2>अकाउंट</h2>

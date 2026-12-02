@@ -18,6 +18,7 @@ const thumbnailPreview = document.querySelector("#story-thumbnail-preview");
 const thumbnailPreviewImage = document.querySelector("#story-thumbnail-preview-image");
 
 let identity = null;
+let workspaceRole = null;
 let workspaceData = { articles: [], categories: [], articleTypes: [] };
 let editingArticle = null;
 let assetPickerTarget = null;
@@ -563,9 +564,9 @@ function renderMetrics(articles) {
     const status = article.workflow_status || article.status || "draft";
     counts.set(status, (counts.get(status) || 0) + 1);
   });
-  const preferred = identity.role === "reporter"
+  const preferred = workspaceRole === "reporter"
     ? [["Drafts", "draft"], ["In review", "submitted"], ["Changes requested", "changes_requested"], ["Published", "published"]]
-    : identity.role === "moderator"
+    : workspaceRole === "moderator"
       ? [["New", "submitted"], ["In review", "moderator_review"], ["Sent to editor", "editor_review"], ["Returned", "changes_requested"]]
       : [["Editor review", "editor_review"], ["Scheduled", "scheduled"], ["Published", "published"], ["Total visible", "total"]];
   preferred.forEach(([label, status]) =>
@@ -719,7 +720,7 @@ function addAction(container, label, action, style = "") {
 
 function allowedActions(article) {
   const status = article.workflow_status;
-  if (identity.role === "reporter" && article.author_id === identity.id) {
+  if (workspaceRole === "reporter" && article.author_id === identity.id) {
     return {
       edit: ["draft", "changes_requested"].includes(status),
       transitions: status === "draft" || status === "changes_requested"
@@ -731,7 +732,7 @@ function allowedActions(article) {
           : []
     };
   }
-  if (identity.role === "moderator") {
+  if (workspaceRole === "moderator") {
     return {
       edit: status === "moderator_review",
       transitions: status === "submitted"
@@ -741,12 +742,12 @@ function allowedActions(article) {
           : []
     };
   }
-  if (identity.role === "editor" || identity.role === "publisher") {
-    const ownDraft = identity.role === "editor"
+  if (workspaceRole === "editor" || workspaceRole === "publisher") {
+    const ownDraft = workspaceRole === "editor"
       && article.author_id === identity.id
       && status === "draft";
     return {
-      edit: ownDraft || (identity.role === "editor"
+      edit: ownDraft || (workspaceRole === "editor"
         ? ["editor_review", "scheduled", "published"].includes(status)
         : status === "editor_review"),
       transitions: status === "editor_review"
@@ -755,7 +756,7 @@ function allowedActions(article) {
             && article.opinion_review_status !== "approved")
             ? []
             : [["publish", "Publish now"], ["schedule", "Schedule"]]),
-          ...(identity.role === "editor"
+          ...(workspaceRole === "editor"
             ? [["request_changes", "Request changes"], ["reject", "Reject"]]
             : [])
         ]
@@ -987,13 +988,13 @@ function renderQueue(articles) {
     const actions = makeElement("div", "workspace-story-actions");
     const capabilities = allowedActions(article);
     if (capabilities.edit) addAction(actions, "Edit story", () => openStoryDialog(article));
-    if (["editor", "publisher"].includes(identity.role)
+    if (["editor", "publisher"].includes(workspaceRole)
         && article.news_priority === "breaking"
         && article.breaking_review_status === "requested") {
       addAction(actions, "Review Breaking request", () => void reviewBreakingRequest(article));
     }
     if (["opinion", "editorial"].includes(article.content_type)
-        && ["editor", "publisher", "admin", "super_admin"].includes(identity.role)
+        && ["editor", "publisher", "admin", "super_admin"].includes(workspaceRole)
         && article.opinion_review_status !== "approved"
         && ["submitted", "moderator_review", "editor_review"].includes(article.workflow_status)) {
       addAction(actions, "Approve opinion", () => void runOpinionReview(article, "approve"));
@@ -1153,7 +1154,7 @@ function openStoryDialog(article = null) {
   document.querySelector("#story-dialog-help").textContent = article
     ? "A snapshot of the previous story version is saved to history when you save."
     : "Save a private draft. It will not appear in public news until editorial approval.";
-  document.querySelector("#change-reason-field").hidden = identity.role !== "admin" && identity.role !== "super_admin";
+  document.querySelector("#change-reason-field").hidden = workspaceRole !== "admin" && workspaceRole !== "super_admin";
   populateCategories(workspaceData.categories, article?.category_id);
   populateArticleTypes(workspaceData.articleTypes || [], article?.content_type || "news");
   populateLocations(workspaceData.locations, article?.reporting_location_id);
@@ -1462,7 +1463,7 @@ async function loadWorkspace() {
     const coveragePanel = document.querySelector("#workspace-coverage");
     const coverageList = document.querySelector("#workspace-coverage-list");
     coverageList.replaceChildren();
-    coveragePanel.hidden = !["reporter", "moderator"].includes(identity.role);
+    coveragePanel.hidden = !["reporter", "moderator"].includes(workspaceRole);
     if (!coveragePanel.hidden) {
       (workspaceData.locations || []).forEach((location) => {
         coverageList.append(makeElement(
@@ -1485,15 +1486,16 @@ async function initializeWorkspace() {
   try {
     const result = await request("/api/workspace/session");
     identity = result.identity;
-    const copy = roleContent[identity.role];
+    workspaceRole = identity.workspace_role || identity.role;
+    const copy = roleContent[workspaceRole];
     if (!copy) {
-      window.location.replace(identity.role === "subscriber" ? "/reporter" : "/admin/dashboard");
+      window.location.replace(workspaceRole === "subscriber" ? "/reporter" : "/admin/dashboard");
       return;
     }
     document.querySelector("#workspace-name").textContent = identity.name || identity.email;
-    document.querySelector("#workspace-role").textContent = identity.role.replaceAll("_", " ");
+    document.querySelector("#workspace-role").textContent = workspaceRole.replaceAll("_", " ");
     document.querySelector("#workspace-avatar").textContent = (identity.name || identity.email || "C").slice(0, 1).toUpperCase();
-    if (["admin", "super_admin"].includes(identity.role)) {
+    if (["admin", "super_admin"].includes(workspaceRole)) {
       const backLink = document.querySelector(".workspace-public-link");
       backLink.href = "/admin/dashboard";
       backLink.textContent = "← Back to Admin Dashboard";
@@ -1503,7 +1505,7 @@ async function initializeWorkspace() {
     document.querySelector("#workspace-description").textContent = copy.description;
     document.querySelector("#queue-heading").textContent = copy.queue;
     document.querySelector("#queue-description").textContent = copy.queueDescription;
-    document.querySelector("#workspace-create").hidden = !["reporter", "editor"].includes(identity.role);
+    document.querySelector("#workspace-create").hidden = !["reporter", "editor"].includes(workspaceRole);
     await loadWorkspace();
     if (new URLSearchParams(window.location.search).get("open") === "assets"
         && workspaceData.canManageMedia) {

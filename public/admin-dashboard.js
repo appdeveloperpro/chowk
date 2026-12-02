@@ -1342,7 +1342,7 @@ function renderReporterAdminSection(section, root, data) {
       const staff = staffById.get(assignment.user_id);
       return {
         staff: staff?.full_name || staff?.email || assignment.user_id,
-        role: staff?.role || "—",
+        role: staff?.workspace_role || staff?.role || "—",
         coverage: location ? `${location.name} · ${location.location_type}` : "Unavailable location",
         include_descendants: assignment.include_descendants,
         valid_from: formatDate(assignment.valid_from),
@@ -1975,14 +1975,16 @@ function renderReporterSetup(root, data) {
 }
 
 function openCoverageDialog(data) {
-  const staff = (data.staff || []).filter((person) => ["reporter", "moderator", "editor"].includes(person.role));
+  const staff = (data.staff || []).filter((person) =>
+    ["reporter", "moderator", "editor"].includes(person.workspace_role || person.role)
+  );
   const locations = data.locations || [];
   openFormDialog(
     "Assign newsroom coverage",
     "Choose a region, zone, district, or coverage area. Legacy city locations remain stored for existing records but are not offered for new assignments.",
     (form) => {
       appendReporterSelect(form, "user_id", "Newsroom staff", staff,
-        (person) => `${person.full_name || person.email} · ${person.role}`);
+        (person) => `${person.full_name || person.email} · ${person.workspace_role || person.role}`);
       const typeSelect = appendValueSelect(form, "coverage_type", "Coverage level", [
         ["region", "Region"],
         ["zone", "Zone"],
@@ -5533,9 +5535,9 @@ function addRowActions(container, row, section) {
       const role = document.createElement("select");
       role.className = "admin-role-select";
       role.setAttribute("aria-label", `Role for ${row.name || id}`);
-      const roles = ["subscriber", "reporter", "publisher", "admin"];
+      const roles = ["subscriber", "publisher", "admin"];
       if (["moderator", "editor"].includes(row.role)) roles.push(row.role);
-      roles.filter((value) => value !== "reporter" || row.role === "reporter").forEach((value) => {
+      roles.forEach((value) => {
         const option = document.createElement("option");
         option.value = value;
         option.textContent = value.replace("_", " ");
@@ -5543,12 +5545,6 @@ function addRowActions(container, row, section) {
         role.append(option);
       });
       role.addEventListener("change", async () => {
-        if (role.value === "reporter" && row.role !== "reporter") {
-          role.value = row.role;
-          void showAdminMessage("Reporter access unavailable", "Reporter access is granted only after the applicant completes the reporter onboarding steps.");
-          return;
-        }
-
         try {
           await apiRequest(`admin/users/${id}/role`, "PATCH", { role: role.value });
           await refresh();

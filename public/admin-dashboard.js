@@ -6400,13 +6400,20 @@ async function openReporterReviewDialog(application, refresh) {
 
         const reviewerName = sessionIdentity?.full_name || sessionIdentity?.name || "Reviewer profile name missing";
         const reviewerDesignation = sessionIdentity?.role === "super_admin" ? "Super Administrator" : "Administrator";
-        form.append(makeElement("p", "admin-dialog-help", `Approval signer (from your account): ${reviewerName} · ${reviewerDesignation}`));
+        const approvalAttestation = document.createElement("div");
+        approvalAttestation.hidden = true;
+        approvalAttestation.append(makeElement(
+          "p",
+          "admin-dialog-help",
+          `Approval signer (from your account): ${reviewerName} · ${reviewerDesignation}`
+        ));
         const acceptLabel = makeElement("label", "admin-form-checkbox");
         const signature = document.createElement("input");
         signature.type = "checkbox";
         signature.name = "signature_accepted";
         acceptLabel.append(signature, makeElement("span", "", "I confirm I am authorized to approve this application. This is an attestation, not a digital signature."));
-        form.append(acceptLabel);
+        approvalAttestation.append(acceptLabel);
+        form.append(approvalAttestation);
 
         const reviewDetails = makeElement("section", "admin-application-review-details");
         const user = application.user || {};
@@ -6511,8 +6518,10 @@ async function openReporterReviewDialog(application, refresh) {
           const requestEnabled = decision.value === "needs_information";
           reporterPositionField.hidden = !approval;
           reporterPositionSelect.required = approval;
+          approvalAttestation.hidden = !approval;
           reviewNote.required = decision.value === "reject";
           signature.required = approval;
+          if (!approval) signature.checked = false;
           reviewNote.placeholder = requestEnabled
             ? "Optional context for the requested updates"
             : decision.value === "reject"

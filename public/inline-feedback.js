@@ -133,6 +133,12 @@
     return String(init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
   }
 
+  function successMessage(method) {
+    return method === "PUT" || method === "PATCH"
+      ? "Your changes have been saved."
+      : "Request completed successfully.";
+  }
+
   function errorMessage(response, payload) {
     const message = payload?.error
       || (Array.isArray(payload?.message) ? payload.message[0] : payload?.message);
@@ -175,7 +181,7 @@
         renderFeedback(action, "error", errorMessage(response, payload));
       } else {
         if (!action.hasError && isWrite) {
-          renderFeedback(action, "success", "Request completed successfully.");
+          renderFeedback(action, "success", successMessage(method));
         }
       }
       return response;

@@ -10,6 +10,7 @@ const migration = fs.readFileSync(
 const server = fs.readFileSync(path.join(__dirname, "../src/server.js"), "utf8");
 const reporterUi = fs.readFileSync(path.join(__dirname, "../public/reporter.js"), "utf8");
 const reporterCss = fs.readFileSync(path.join(__dirname, "../public/reporter.css"), "utf8");
+const inlineFeedback = fs.readFileSync(path.join(__dirname, "../public/inline-feedback.js"), "utf8");
 
 test("reporter drafts are private and scoped to the signed-in subscriber", () => {
   assert.match(migration, /create table if not exists public\.reporter_application_drafts/);
@@ -30,6 +31,7 @@ test("reporter drafts restore values and progress and autosave edits", () => {
   assert.match(reporterUi, /existing\?\.current_step/);
   assert.match(reporterUi, /renderApplicationForm\("new", reporterData\.draft \|\| null\)/);
   assert.match(reporterUi, /request\("\/api\/reporter\/application-draft", "PUT"/);
+  assert.match(inlineFeedback, /method === "PUT" \|\| method === "PATCH"[\s\S]*?Your changes have been saved\./);
   assert.match(server, /chowk_reporter_save_application_draft/);
 });
 

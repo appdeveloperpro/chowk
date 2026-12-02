@@ -170,6 +170,8 @@ test("review requests give field-specific guidance and only allow actionable upd
   assert.match(adminDashboard, /instruction\.required = requestEnabled && checkbox\.checked/);
   assert.match(adminDashboard, /Enter at least two non-space characters describing the requested change/);
   assert.match(adminDashboard, /reviewNote\.required = decision\.value === "reject"/);
+  assert.match(adminDashboard, /approvalAttestation\.hidden = !approval/);
+  assert.match(adminDashboard, /if \(!approval\) signature\.checked = false/);
   assert.match(server, /if \(decision === "rejected" && reviewNote\.length < 2\)/);
   assert.doesNotMatch(reviewDialog, /\["correction",\s*"other"\]|\["reupload",\s*"other"\]/);
   assert.match(server, /!\["correction", "reupload"\]\.includes\(item\.kind\)/);

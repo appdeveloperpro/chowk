@@ -195,15 +195,30 @@ function attachReporterLiveValidation(form) {
   });
 }
 
-async function request(path, method = "GET", body) {
-  const response = await fetch(path, {
-    method,
-    cache: "no-store",
-    ...(body === undefined ? {} : {
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    })
-  });
+async function request(path, method = "GET", body, timeoutMs = 0) {
+  const controller = timeoutMs > 0 ? new AbortController() : null;
+  const timeout = controller
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
+      ...(body === undefined ? {} : {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      })
+    });
+  } catch (error) {
+    if (controller?.signal.aborted) {
+      throw new Error("The document upload timed out. Check your connection and try again.");
+    }
+    throw error;
+  } finally {
+    if (timeout !== null) clearTimeout(timeout);
+  }
   const result = await response.json().catch(() => ({}));
   if (response.status === 401) {
     window.location.replace("/auth?mode=login");
@@ -1143,7 +1158,7 @@ function renderApplicationForm(action, existing = null) {
         document_type: type,
         mime_type: file.type,
         file_base64: await readFileAsBase64(file)
-      })).data;
+      }, 90_000)).data;
       if (isClearingDraft || applicationFiles.get(type) !== file) {
         await request("/api/reporter/application-documents", "DELETE", {
           storage_path: uploaded.storage_path,
@@ -1281,23 +1296,50 @@ function renderApplicationForm(action, existing = null) {
       } else if (cropper.input.files?.length) {
         applicationFiles.set("profile_photo", await cropper.file());
       }
-      for (const documentType of ["profile_photo", "aadhaar_front", "aadhaar_back", "pan_card", "bank_proof"]) {
-        const file = applicationFiles.get(documentType);
-        if (!file) {
-          if (resubmitting) continue;
-          throw new Error(`Upload the required ${documentType.replaceAll("_", " ")} document.`);
+      const documentTypes = ["profile_photo", "aadhaar_front", "aadhaar_back", "pan_card", "bank_proof"];
+      if (!resubmitting) {
+        const remainingUploads = documentTypes.filter((type) =>
+          applicationFiles.get(type) instanceof File
+        ).length;
+        let completedUploads = 0;
+        if (remainingUploads) {
+          showMessage(`Uploading ${remainingUploads} remaining application document${remainingUploads === 1 ? "" : "s"}…`);
         }
-        if (file instanceof File) {
-          showMessage(`Uploading ${documentType.replaceAll("_", " ")}…`);
+        const results = await Promise.allSettled(documentTypes.map(async (documentType) => {
+          const file = applicationFiles.get(documentType);
+          if (!file) {
+            throw new Error(`Upload the required ${documentType.replaceAll("_", " ")} document.`);
+          }
+          if (!(file instanceof File)) return file;
           const uploaded = (await request("/api/reporter/application-documents", "POST", {
             document_type: documentType,
             mime_type: file.type,
             file_base64: await readFileAsBase64(file)
-          })).data;
-          uploadedDocuments.push(uploaded);
+          }, 90_000)).data;
           newlyUploadedDocuments.push(uploaded);
-        } else if (!resubmitting) {
-          uploadedDocuments.push(file);
+          completedUploads += 1;
+          showMessage(`Uploaded ${completedUploads} of ${remainingUploads} remaining documents…`);
+          return uploaded;
+        }));
+        uploadedDocuments.push(...results
+          .filter((result) => result.status === "fulfilled")
+          .map((result) => result.value));
+        const failedUpload = results.find((result) => result.status === "rejected");
+        if (failedUpload) throw failedUpload.reason;
+      } else {
+        for (const documentType of documentTypes) {
+          const file = applicationFiles.get(documentType);
+          if (!file) continue;
+          if (file instanceof File) {
+            showMessage(`Uploading ${documentType.replaceAll("_", " ")}…`);
+            const uploaded = (await request("/api/reporter/application-documents", "POST", {
+              document_type: documentType,
+              mime_type: file.type,
+              file_base64: await readFileAsBase64(file)
+            }, 90_000)).data;
+            uploadedDocuments.push(uploaded);
+            newlyUploadedDocuments.push(uploaded);
+          }
         }
       }
       const payload = {
@@ -1726,7 +1768,7 @@ function renderTargetedReporterResubmission(application) {
           document_type: field,
           mime_type: file.type,
           file_base64: await readFileAsBase64(file)
-        })).data;
+        }, 90_000)).data;
         uploadedDocuments.push(uploaded);
       }
 

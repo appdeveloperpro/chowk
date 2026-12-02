@@ -1286,7 +1286,7 @@ async function uploadReporterApplicationDocument(body, userId, token) {
       "x-upsert": "false"
     },
     body: file,
-    signal: AbortSignal.timeout(apiTimeoutMs),
+    signal: AbortSignal.timeout(Math.max(apiTimeoutMs, 60_000)),
     cache: "no-store"
   });
   const payload = await result.json().catch(() => ({}));

@@ -7,6 +7,8 @@ RUN apt-get update \
     && apt-get install --no-install-recommends -y openssl
 
 COPY package.json package-lock.json ./
+COPY prisma ./prisma
+COPY prisma.config.ts ./
 RUN npm ci --include=dev
 
 COPY --chown=node:node . .

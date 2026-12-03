@@ -8,6 +8,7 @@
     "dev": "node --watch src/server.js",
     "admin:bootstrap": "node scripts/bootstrap-superadmin.js",
     "test": "node --test",
+    "postinstall": "prisma generate",
     "supabase:start": "supabase start",
     "supabase:status": "supabase status",
     "supabase:stop": "supabase stop",
@@ -28,11 +29,11 @@
     "cropperjs": "^2.3.1",
     "dotenv": "^18.0.9",
     "pdfkit": "^0.20.2",
+    "prisma": "^7.10.1",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "prisma": "^7.10.1",
     "supabase": "^3.5.0"
   },
   "overrides": {

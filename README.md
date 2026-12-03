@@ -788,7 +788,9 @@ Configure Hostinger to deploy the dedicated Chowk portal repository with
 `npm start`. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`,
 `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, and `NODE_ENV=production` in the
 hosting environment, install dependencies with `npm ci`, and use the
-host-provided `PORT`. `DATABASE_URL` must be a server-only Session pooler
+host-provided `PORT`. Installation runs Prisma Client generation from
+`prisma/schema.prisma` before startup; keep the Prisma schema and config in the
+deployment checkout. `DATABASE_URL` must be a server-only Session pooler
 connection for the same Supabase project on port `5432`; do not use a
 transaction-pooler URL. Do not upload `.env` or commit it to Git.
 

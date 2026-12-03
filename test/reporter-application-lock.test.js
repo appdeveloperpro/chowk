@@ -320,8 +320,10 @@ test("reporter credentials require the current job agreement and verified applic
   assert.match(onboardingIntegrityMigration, /target_acceptance_statement text/);
   assert.match(server, /target_signer_name: body\.signer_name/);
   assert.match(server, /registration_policy_version: registrationPolicyVersion/);
-  assert.match(server, /acceptance\.rendered_content === renderedContent/);
+  assert.match(server, /isCurrentReporterAgreementAcceptance\(acceptance, currentAgreement\)/);
   assert.match(server, /acceptance\.rendered_sha256 === renderedHash/);
+  assert.match(server, /reporter_assignments\?select=user_id&effective_to=is\.null/);
+  assert.match(server, /can_issue_id_card: canIssueReporterCredential/);
   assert.doesNotMatch(server, /reporter_applications\?select=user_id,status,service_agreement_accepted_at/);
   assert.match(reporterUi, /This is an in-app acknowledgment recorded with your account, not a certified electronic signature/);
 });

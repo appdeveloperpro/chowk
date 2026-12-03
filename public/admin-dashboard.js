@@ -406,7 +406,7 @@ function renderReporterReviewAccess(root, data = {}) {
   const reviewers = Array.isArray(data.reviewers) ? data.reviewers : [];
   const locations = Array.isArray(data.locations) ? data.locations : [];
   const assignments = Array.isArray(data.assignments) ? data.assignments : [];
-  const panel = makeElement("section", "admin-panel");
+  const panel = makeElement("section", "admin-panel admin-reviewer-access-panel");
   panel.append(
     makeElement("h2", "", "Assign application reviewers"),
     makeElement(
@@ -1372,6 +1372,23 @@ async function loadSection(section) {
 
   if (section === "hr-management") {
     void loadHrManagement();
+    return;
+  }
+
+  if (section === "asset-library") {
+    const root = makeElement("div", "admin-section");
+    addHeading(
+      root,
+      "NEWSROOM MEDIA",
+      "Asset Library",
+      "Manage reusable newsroom images, videos, and audio, including source and licensing details."
+    );
+    if (!window.ChowkAdminAssetLibrary?.render) {
+      showPageError("The Asset Library could not be initialized.", () => void loadSection(section));
+      return;
+    }
+    window.ChowkAdminAssetLibrary.render(root);
+    content.replaceChildren(root);
     return;
   }
 
@@ -2568,7 +2585,7 @@ async function openCredentialDialog(staff) {
   if (!eligibleStaff.length) {
     void showAdminMessage(
       "No eligible staff members",
-      "Approved reporters need the current Reporter job agreement and an admin-confirmed application mobile number before credentials can be issued. Verify the number from the application's private details."
+      "A Reporter needs an approved application, acceptance of the current Reporter job agreement, an admin-verified application mobile number, a current reporter-position assignment, and a generated Reporter ID before an ID card or authority letter can be issued."
     );
     return;
   }
@@ -2585,7 +2602,7 @@ async function openCredentialDialog(staff) {
   }
   openFormDialog(
     "Issue staff credential",
-    "Approved applicants can receive an ID card and authority letter only after accepting the current Reporter job agreement. Reporter access starts only after they acknowledge a valid authority letter.",
+    "For approved Reporters, issuance requires current agreement acceptance, verified application mobile, a current reporter-position assignment, and a generated Reporter ID. An ID card is active when issued; newsroom access starts only after the reporter acknowledges a valid authority letter.",
     (form) => {
       const userSelect = appendReporterSelect(form, "user_id", "Staff member", eligibleStaff,
         (person) => `${person.full_name || person.email} · ${person.onboarding_status
@@ -3057,6 +3074,21 @@ function singular(label) {
   return label.endsWith("s") ? label.slice(0, -1) : label;
 }
 
+function nextRoleAgreementVersionLabel(versions) {
+  const savedVersions = Array.isArray(versions) ? versions : [];
+  if (!savedVersions.length) return "v1.0";
+  const usedLabels = new Set(savedVersions
+    .map((version) => String(version.version || "").toLowerCase()));
+  const latestLabel = savedVersions[0]?.version || "v1.0";
+  const baseLabel = latestLabel.replace(/-rev\d+$/i, "") || latestLabel;
+  for (let revision = 2; revision <= 10000; revision += 1) {
+    const suffix = `-rev${revision}`;
+    const candidate = `${baseLabel.slice(0, 40 - suffix.length)}${suffix}`;
+    if (!usedLabels.has(candidate.toLowerCase())) return candidate;
+  }
+  throw new Error("Could not suggest a unique agreement version label. Enter one manually.");
+}
+
 function renderTablePanel(title, rows, section) {
   const panel = makeElement("section", "admin-panel");
   const header = makeElement("div", "admin-panel-heading");
@@ -3074,7 +3106,7 @@ function renderRoleAgreements(root, data, roleFilter) {
   root.append(makeElement(
     "p",
     "admin-dialog-help",
-    `${roleFilter ? allRoles.find((agreement) => agreement.role === roleFilter)?.label || roleFilter : "Staff role"} agreement wording is controlled by super admins. Paste the complete approved clauses directly into the wording template; structured key/value terms are optional and only needed when you want values inserted through matching placeholders.`
+    `${roleFilter ? allRoles.find((agreement) => agreement.role === roleFilter)?.label || roleFilter : "Staff role"} agreement wording is controlled by super admins. Published versions are immutable: use “Edit as new version,” save the draft, preview it, then publish to make the new wording current while preserving existing acceptance records. Paste the complete approved clauses directly into the wording template; structured key/value terms are optional.`
   ));
   roles.forEach((agreement) => {
     const role = agreement.role;
@@ -3149,7 +3181,8 @@ function renderRoleAgreements(root, data, roleFilter) {
           role,
           published || versions.find((version) => version.status === "draft") || versions[0] || null,
           agreement.terms || {},
-          agreement.default_template_content || ""
+          agreement.default_template_content || "",
+          versions
         ));
       card.append(createDraft);
 
@@ -3478,12 +3511,19 @@ function openRoleAgreementTermsDialog(role, initialTerms) {
   );
 }
 
-function openRoleAgreementDraftDialog(role, templateSource, terms, defaultTemplate = "") {
+function openRoleAgreementDraftDialog(role, templateSource, terms, defaultTemplate = "", versions = []) {
   openFormDialog(
     `Create ${role} agreement version`,
     "Personalization placeholders are replaced with the staff member's details when the agreement is shown. Saving creates an immutable draft; publishing remains a separate super-admin action.",
     (form) => {
-      addField(form, "Version label", "version", "text", "", { minLength: 1, maxLength: 40 });
+      addField(
+        form,
+        "Version label",
+        "version",
+        "text",
+        nextRoleAgreementVersionLabel(versions),
+        { minLength: 1, maxLength: 40 }
+      );
       if (templateSource) {
         form.append(makeElement(
           "p",
@@ -7940,6 +7980,7 @@ async function loadSession() {
       "content-assignments": ["newsroom.contributors.manage"],
       "opinion-submissions": ["newsroom.opinion.review"],
       media: ["newsroom.media.manage"],
+      "asset-library": ["newsroom.media.manage"],
       "live-streams": ["newsroom.media.manage"],
       comments: ["newsroom.comments.moderate"],
       reports: ["newsroom.reports.manage"],
@@ -7970,7 +8011,12 @@ async function loadSession() {
       group.hidden = !group.querySelector(".admin-nav-item:not([hidden])");
     });
     initializeAdminNotifications(isLegacyAdmin);
-    if (isLegacyAdmin) {
+    const requestedSection = new URLSearchParams(window.location.search).get("section");
+    const requestedItem = navItems.find((item) =>
+      item.dataset.section === requestedSection && !item.hidden);
+    if (requestedItem) {
+      await loadSection(requestedSection);
+    } else if (isLegacyAdmin) {
       await loadSection("overview");
     } else {
       const firstAllowed = navItems.find((item) => !item.hidden)?.dataset.section;

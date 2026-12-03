@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -12,6 +13,7 @@ const workflowTestingMigration = read("supabase/migrations/0115_reporter_agreeme
 const agreementManagementMigration = read("supabase/migrations/0116_superadmin_manage_published_staff_agreements.sql");
 const reporterWorkflowMigration = read("supabase/migrations/0117_reporter_agreement_delivery_and_access.sql");
 const reporterDashboard = read("public/reporter.js");
+const adminCss = read("public/admin.css");
 
 test("reporter experience displays numeric values without rendering object objects", () => {
   const definition = adminDashboard.match(
@@ -68,6 +70,63 @@ test("Reporter agreement version labels normalize spaces to hyphens", () => {
     "Reporter-Engagement-Agreement-1.0"
   );
   assert.match(server, /const version = normalizeAgreementVersionLabel\(body\.version\)/);
+});
+
+test("admin credential readiness validates the stored personalized acceptance copy", () => {
+  const verifierSource = server.match(
+    /function isCurrentReporterAgreementAcceptance\(acceptance, agreement\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(verifierSource, "current agreement acceptance verifier should exist");
+  const isCurrentReporterAgreementAcceptance = new Function(
+    "createHash",
+    `${verifierSource}; return isCurrentReporterAgreementAcceptance;`
+  )(createHash);
+  const agreement = { id: "version-1", sha256: "agreement-hash" };
+  const renderedContent = "Reporter: Example Person\nAddress: 42 Private Road";
+  const acceptance = {
+    role: "reporter",
+    agreement_version_id: agreement.id,
+    agreement_sha256: agreement.sha256,
+    rendered_content: renderedContent,
+    rendered_sha256: createHash("sha256").update(renderedContent, "utf8").digest("hex")
+  };
+
+  assert.equal(isCurrentReporterAgreementAcceptance(acceptance, agreement), true);
+  assert.equal(isCurrentReporterAgreementAcceptance({
+    ...acceptance,
+    rendered_sha256: "invalid-hash"
+  }, agreement), false);
+  assert.equal(isCurrentReporterAgreementAcceptance(acceptance, {
+    ...agreement,
+    id: "a-different-version"
+  }), false);
+  assert.match(server, /reporter_profiles\?select=user_id,reporter_code/);
+  assert.match(server, /reporter_assignments\?select=user_id&effective_to=is\.null/);
+  assert.match(server, /can_issue_id_card: canIssueReporterCredential/);
+  assert.match(server, /can_receive_authority_letter: canIssueReporterCredential/);
+});
+
+test("agreement edits suggest a unique version and preserve published acceptance history", () => {
+  const versionSource = adminDashboard.match(
+    /function nextRoleAgreementVersionLabel\(versions\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(versionSource, "agreement version label helper should exist");
+  const nextRoleAgreementVersionLabel = new Function(
+    `${versionSource}; return nextRoleAgreementVersionLabel;`
+  )();
+  assert.equal(nextRoleAgreementVersionLabel([]), "v1.0");
+  assert.equal(nextRoleAgreementVersionLabel([{ version: "v1.0" }]), "v1.0-rev2");
+  assert.equal(nextRoleAgreementVersionLabel([
+    { version: "v1.0-rev2" },
+    { version: "v1.0" }
+  ]), "v1.0-rev3");
+  assert.match(adminDashboard, /Published versions are immutable: use “Edit as new version,” save the draft, preview it, then publish/);
+});
+
+test("application reviewer access instructions have readable spacing", () => {
+  assert.match(adminDashboard, /admin-panel admin-reviewer-access-panel/);
+  assert.match(adminCss, /\.admin-reviewer-access-panel \{\s*display: grid;\s*gap: 16px;\s*padding: 22px;/);
+  assert.match(adminCss, /\.admin-reviewer-access-panel > \.admin-workflow-scope-note \{\s*padding: 14px 16px;\s*font-size: 14px;\s*line-height: 1\.75;/);
 });
 
 test("published agreement changes use new versions and preserve accepted wording on deletion", () => {

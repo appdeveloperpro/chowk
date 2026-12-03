@@ -21,7 +21,6 @@ let identity = null;
 let workspaceRole = null;
 let workspaceData = { articles: [], categories: [], articleTypes: [] };
 let editingArticle = null;
-let assetLibraryStandalone = false;
 let assetPickerTarget = null;
 let currentVideoAssetId = null;
 let pendingThumbnailBlob = null;
@@ -1206,16 +1205,7 @@ document.querySelector("#workspace-assets-nav").addEventListener("click", () => 
 document.querySelectorAll(".asset-picker-button").forEach((button) => {
   button.addEventListener("click", () => void openAssetLibrary(button.dataset.assetTarget));
 });
-document.querySelector("#asset-library-close").addEventListener("click", () => {
-  if (assetLibraryStandalone) {
-    const returnTo = ["admin", "super_admin"].includes(workspaceRole)
-      ? "/admin/dashboard"
-      : "/workspace";
-    window.location.replace(returnTo);
-    return;
-  }
-  assetDialog.close();
-});
+document.querySelector("#asset-library-close").addEventListener("click", () => assetDialog.close());
 assetSearch.addEventListener("input", () => {
   window.clearTimeout(assetSearchTimer);
   assetSearchTimer = window.setTimeout(() => void loadAssetLibrary(), 250);
@@ -1520,12 +1510,6 @@ async function initializeWorkspace() {
     await loadWorkspace();
     if (new URLSearchParams(window.location.search).get("open") === "assets"
         && workspaceData.canManageMedia) {
-      assetLibraryStandalone = true;
-      document.body.classList.add("asset-library-standalone");
-      document.querySelector("#asset-library-close").textContent =
-        ["admin", "super_admin"].includes(workspaceRole)
-          ? "Back to Admin Dashboard"
-          : "Back to Workspace";
       await openAssetLibrary();
     }
   } catch (error) {

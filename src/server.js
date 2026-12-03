@@ -115,6 +115,20 @@ function normalizeAgreementVersionLabel(value) {
   return typeof value === "string" ? value.trim().replace(/\s+/g, "-") : "";
 }
 
+function isCurrentReporterAgreementAcceptance(acceptance, agreement) {
+  if (!acceptance
+      || acceptance.role !== "reporter"
+      || acceptance.agreement_version_id !== agreement?.id
+      || acceptance.agreement_sha256 !== agreement?.sha256
+      || typeof acceptance.rendered_content !== "string"
+      || !acceptance.rendered_content.trim()
+      || typeof acceptance.rendered_sha256 !== "string") {
+    return false;
+  }
+  const renderedHash = createHash("sha256").update(acceptance.rendered_content, "utf8").digest("hex");
+  return acceptance.rendered_sha256 === renderedHash;
+}
+
 function sendJson(response, statusCode, data) {
   response.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
@@ -3172,67 +3186,61 @@ async function adminRoute(request, response, requestUrl, session) {
       const reporterUserIds = [...reporterApplications.keys()];
       let agreementAcceptances = [];
       let privateDetails = [];
+      let reporterProfiles = [];
+      let reporterAssignments = [];
       if (reporterUserIds.length) {
         const userIdChunks = chunksOf(reporterUserIds, 100);
-        const [acceptanceResults, detailsResults] = await Promise.all([
+        const [acceptanceResults, detailsResults, reporterProfileResults, reporterAssignmentResults] = await Promise.all([
           currentAgreement
             ? Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
-              `/rest/v1/staff_role_agreement_acceptances?select=user_id,agreement_version_id,agreement_sha256,rendered_content,rendered_sha256&role=eq.reporter&agreement_version_id=eq.${encodeURIComponent(currentAgreement.id)}&agreement_sha256=eq.${encodeURIComponent(currentAgreement.sha256)}&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
+              `/rest/v1/staff_role_agreement_acceptances?select=user_id,role,agreement_version_id,agreement_sha256,rendered_content,rendered_sha256&role=eq.reporter&agreement_version_id=eq.${encodeURIComponent(currentAgreement.id)}&agreement_sha256=eq.${encodeURIComponent(currentAgreement.sha256)}&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
               { token }
             )))
             : Promise.resolve([]),
           Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
             `/rest/v1/reporter_application_private_details?select=user_id,mobile_number,verified_mobile_number,mobile_number_verified_at,mobile_number_verified_by&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
             { token }
+          ))),
+          Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
+            `/rest/v1/reporter_profiles?select=user_id,reporter_code&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
+            { token }
+          ))),
+          Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
+            `/rest/v1/reporter_assignments?select=user_id&effective_to=is.null&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
+            { token }
           )))
         ]);
-        const onboardingFailure = [...acceptanceResults, ...detailsResults]
+        const onboardingFailure = [
+          ...acceptanceResults,
+          ...detailsResults,
+          ...reporterProfileResults,
+          ...reporterAssignmentResults
+        ]
           .find((result) => !result.response.ok);
         if (onboardingFailure) {
           sendJson(response, onboardingFailure.response.status, {
-            error: apiErrorMessage(onboardingFailure.payload, "Reporter onboarding eligibility could not be verified.")
+            error: apiErrorMessage(onboardingFailure.payload, "Reporter agreement, mobile, and assignment eligibility could not be verified.")
           });
           return;
         }
         agreementAcceptances = acceptanceResults.flatMap((result) => result.payload || []);
         privateDetails = detailsResults.flatMap((result) => result.payload || []);
+        reporterProfiles = reporterProfileResults.flatMap((result) => result.payload || []);
+        reporterAssignments = reporterAssignmentResults.flatMap((result) => result.payload || []);
       }
-      const profilesById = new Map(profiles.payload.map((profile) => [profile.id, profile]));
-      const acceptancesByUser = new Map();
-      agreementAcceptances.forEach((acceptance) => {
-        const acceptances = acceptancesByUser.get(acceptance.user_id) || [];
-        acceptances.push(acceptance);
-        acceptancesByUser.set(acceptance.user_id, acceptances);
-      });
-      const acceptedReporterIds = new Set();
-      if (currentAgreement) {
-        for (const userId of reporterUserIds) {
-          const profile = profilesById.get(userId);
-          if (!profile) continue;
-          const renderedContent = renderStaffAgreement(
-            currentAgreement.template_content,
-            currentAgreement.terms_snapshot || {},
-            profile,
-            { requested_role: "reporter", staff_role_name: "Reporter" }
-          );
-          const renderedHash = createHash("sha256").update(renderedContent, "utf8").digest("hex");
-          if ((acceptancesByUser.get(userId) || []).some((acceptance) =>
-            acceptance.user_id === userId
-              && acceptance.agreement_version_id === currentAgreement.id
-              && acceptance.agreement_sha256 === currentAgreement.sha256
-              && acceptance.rendered_content === renderedContent
-              && acceptance.rendered_sha256 === renderedHash
-          )) {
-            acceptedReporterIds.add(userId);
-          }
-        }
-      }
+      const acceptedReporterIds = new Set(agreementAcceptances
+        .filter((acceptance) => isCurrentReporterAgreementAcceptance(acceptance, currentAgreement))
+        .map((acceptance) => acceptance.user_id));
       const verifiedReporterIds = new Set(privateDetails
         .filter((details) => details.mobile_number
           && details.mobile_number === details.verified_mobile_number
           && details.mobile_number_verified_at
           && details.mobile_number_verified_by)
         .map((details) => details.user_id));
+      const reporterIdReadyIds = new Set(reporterProfiles
+        .filter((reporter) => typeof reporter.reporter_code === "string" && reporter.reporter_code.trim())
+        .map((reporter) => reporter.user_id));
+      const reporterAssignmentReadyIds = new Set(reporterAssignments.map((assignment) => assignment.user_id));
       const staff = profiles.payload
         .filter((profile) => ["reporter", "moderator", "editor"].includes(profile.role)
           || reporterApplications.has(profile.id))
@@ -3241,14 +3249,22 @@ async function adminRoute(request, response, requestUrl, session) {
           const isApprovedReporter = Boolean(application);
           const hasAcceptedAgreement = isApprovedReporter && acceptedReporterIds.has(profile.id);
           const hasVerifiedMobile = isApprovedReporter && verifiedReporterIds.has(profile.id);
+          const hasReporterId = isApprovedReporter && reporterIdReadyIds.has(profile.id);
+          const hasReporterAssignment = isApprovedReporter && reporterAssignmentReadyIds.has(profile.id);
+          const canIssueReporterCredential = hasAcceptedAgreement
+            && hasVerifiedMobile
+            && hasReporterId
+            && hasReporterAssignment;
           return {
             ...profile,
             ...(isApprovedReporter ? {
               onboarding_status: application.status,
               reporter_agreement_accepted: hasAcceptedAgreement,
               reporter_mobile_verified: hasVerifiedMobile,
-              can_issue_id_card: hasAcceptedAgreement && hasVerifiedMobile,
-              can_receive_authority_letter: hasAcceptedAgreement && hasVerifiedMobile
+              reporter_id_ready: hasReporterId,
+              reporter_assignment_ready: hasReporterAssignment,
+              can_issue_id_card: canIssueReporterCredential,
+              can_receive_authority_letter: canIssueReporterCredential
             } : {})
           };
         });
@@ -9501,6 +9517,15 @@ const server = http.createServer((request, response) => {
         return;
       }
       const workspaceRole = await workspaceRoleForSession(session);
+      if (requestUrl.searchParams.get("open") === "assets"
+          && ["admin", "super_admin"].includes(workspaceRole)) {
+        response.writeHead(302, {
+          Location: "/admin/dashboard?section=asset-library",
+          "Cache-Control": "no-store"
+        });
+        response.end();
+        return;
+      }
       if (!["reporter", "moderator", "editor", "publisher", "admin", "super_admin"].includes(workspaceRole)) {
         response.writeHead(302, { Location: "/reporter", "Cache-Control": "no-store" });
         response.end();

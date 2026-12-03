@@ -936,6 +936,23 @@ function formatDate(value) {
       }).format(date);
 }
 
+function formatExperienceYears(value, fallback = "—") {
+  const numericValue = (candidate) => {
+    if (typeof candidate === "number") return candidate;
+    if (typeof candidate === "string" && candidate.trim()) return Number(candidate);
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      for (const key of ["years", "year", "value", "experience_years", "amount"]) {
+        if (Object.hasOwn(candidate, key)) return numericValue(candidate[key]);
+      }
+    }
+    return null;
+  };
+  const years = numericValue(value);
+  if (!Number.isFinite(years) || years < 0 || years > 80) return fallback;
+  const formattedYears = new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(years);
+  return `${formattedYears} ${years === 1 ? "year" : "years"}`;
+}
+
 function dateInputValue(date = new Date()) {
   const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
   return localDate.toISOString().slice(0, 10);
@@ -3109,7 +3126,11 @@ function renderRoleAgreements(root, data, roleFilter) {
       const createDraft = makeElement("button", "admin-primary-button", "Create wording draft");
       createDraft.type = "button";
       createDraft.addEventListener("click", () =>
-        openRoleAgreementDraftDialog(role, published?.template_content || "", agreement.terms || {}));
+        openRoleAgreementDraftDialog(
+          role,
+          published || versions.find((version) => version.status === "draft") || versions[0] || null,
+          agreement.terms || {}
+        ));
       card.append(createDraft);
     }
 
@@ -3179,7 +3200,7 @@ function renderAgreementRecords(root, records) {
   root.append(makeElement(
     "p",
     "admin-workflow-scope-note",
-    "This view combines issued reporter agreements and moderator/editor acceptance records. Historical copies are retained; status here does not replace the agreement's signed or accepted record."
+    "This view lists individual Reporter agreement issues and job-agreement acceptances, including reporters awaiting the current published wording. Use Templates & wording to edit and publish agreement text; historical accepted copies remain unchanged."
   ));
   const panel = makeElement("section", "admin-panel");
   const header = makeElement("div", "admin-panel-heading");
@@ -3189,7 +3210,11 @@ function renderAgreementRecords(root, records) {
   );
   panel.append(header);
   if (!rows.length) {
-    panel.append(makeElement("p", "admin-empty", "No issued or accepted agreements are recorded for this role yet."));
+    panel.append(makeElement(
+      "p",
+      "admin-empty",
+      "No individual agreements are recorded for this role yet. Use Templates & wording to manage agreement content."
+    ));
     root.append(panel);
     return;
   }
@@ -3198,7 +3223,7 @@ function renderAgreementRecords(root, records) {
   const table = document.createElement("table");
   const head = document.createElement("thead");
   const heading = document.createElement("tr");
-  ["Person", "Email", "Role", "Version", "Status", "Issued", "Accepted"].forEach((label) =>
+  ["Person", "Email", "Role", "Agreement", "Version", "Status", "Issued", "Accepted"].forEach((label) =>
     heading.append(makeElement("th", "", label))
   );
   heading.append(makeElement("th", "", "Copy"));
@@ -3211,6 +3236,7 @@ function renderAgreementRecords(root, records) {
       record.full_name || "—",
       record.email || "—",
       record.role || "—",
+      record.agreement_type || "Job agreement",
       record.version || "—",
       record.status || "—",
       record.issued_at ? formatDate(record.issued_at) : "—",
@@ -3349,12 +3375,19 @@ function openRoleAgreementTermsDialog(role, initialTerms) {
   );
 }
 
-function openRoleAgreementDraftDialog(role, existingTemplate, terms) {
+function openRoleAgreementDraftDialog(role, templateSource, terms) {
   openFormDialog(
     `Create ${role} agreement version`,
-    "Paste the complete approved agreement wording here. Structured key/value terms are optional—use them only when the text should be inserted through a matching placeholder. Saving creates an immutable draft; publishing remains a separate super-admin action.",
+    "Use the complete organization-approved wording. Personalization placeholders are replaced with the staff member's details when the agreement is shown. Saving creates an immutable draft; publishing remains a separate super-admin action.",
     (form) => {
       addField(form, "Version label", "version", "text", "", { minLength: 1, maxLength: 40 });
+      form.append(makeElement(
+        "p",
+        "admin-dialog-help",
+        templateSource
+          ? `Starting from saved ${templateSource.status} version ${templateSource.version}.`
+          : "No saved wording exists for this role yet. Add the complete approved agreement text; this editor does not generate legal clauses."
+      ));
       const label = makeElement("label", "admin-form-field admin-agreement-template-field");
       label.append(makeElement("span", "", "Agreement wording"));
       const content = document.createElement("textarea");
@@ -3363,7 +3396,7 @@ function openRoleAgreementDraftDialog(role, existingTemplate, terms) {
       content.maxLength = 50000;
       content.minLength = 1;
       content.rows = 24;
-      content.value = existingTemplate;
+      content.value = templateSource?.template_content || "";
       content.spellcheck = false;
       label.append(content);
       form.append(label);
@@ -5539,7 +5572,7 @@ function openStaffReviewDialog(record, refresh) {
       record.permanent_address_postal_code
     ].filter(Boolean).join(", ")],
     ["Preferred language", record.preferred_language || "Not provided"],
-    ["Experience", record.experience_years == null ? "Not provided" : `${record.experience_years} years`],
+    ["Experience", formatExperienceYears(record.experience_years, "Not provided")],
     ["Experience summary", record.experience_summary || "Not provided"]
   ].forEach(([label, value]) => {
     details.append(makeElement("dt", "", label), makeElement("dd", "", value || "—"));
@@ -6731,7 +6764,7 @@ async function openReporterPrivateDetailsDialog(application) {
       ["Selected Coverage Area", details.coverage_area?.name],
       ["Preferred language", details.preferred_language],
       ["Preferred locations to cover", String(details.coverage_localities || "").replace(/\r?\n/g, ", ")],
-      ["Experience", details.experience_years == null ? "—" : `${details.experience_years} years`],
+      ["Experience", formatExperienceYears(details.experience_years)],
       ["Availability", details.availability],
       ["Bank account holder", details.bank_account_holder],
       ["Bank name", details.bank_name],
@@ -6953,7 +6986,7 @@ async function openReporterReviewDialog(application, refresh) {
           ["coverage_area_id", "Selected Coverage Area", details.coverage_area?.name],
           ["coverage_localities", "Preferred locations", String(details.coverage_localities || "").replace(/\r?\n/g, ", ")],
           ["preferred_language", "Preferred language", details.preferred_language],
-          ["experience_years", "Reporting experience", details.experience_years == null ? "—" : `${details.experience_years} years`],
+          ["experience_years", "Reporting experience", formatExperienceYears(details.experience_years)],
           ["experience_summary", "Experience summary", details.experience_summary],
           ["availability", "Availability", details.availability],
           ["bank_account_holder", "Bank account holder", details.bank_account_holder],

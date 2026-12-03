@@ -4107,6 +4107,10 @@ async function adminRoute(request, response, requestUrl, session) {
       if (requestedRole === "all" || requestedRole === "reporter") {
         requests.push(
           supabaseRequest(
+            "/rest/v1/reporter_applications?select=id,user_id,status&status=eq.approved&order=created_at.desc&limit=1000",
+            { token }
+          ).then((result) => ({ kind: "reporter-applications", result })),
+          supabaseRequest(
             "/rest/v1/reporter_service_agreement_issues?select=id,application_id,user_id,agreement_version,agreement_sha256,status,published_at,document_sha256&order=published_at.desc&limit=1000",
             { token }
           ).then((result) => ({ kind: "reporter-issues", result })),
@@ -4146,6 +4150,17 @@ async function adminRoute(request, response, requestUrl, session) {
       if (requestedRole === "all" || requestedRole === "reporter") {
         const issues = dataByKind.get("reporter-issues") || [];
         const acceptances = dataByKind.get("reporter-acceptances") || [];
+        const publishedReporterJobAgreement = (dataByKind.get("staff-versions") || [])
+          .find((version) => version.role === "reporter" && version.status === "published");
+        const acceptedReporterJobUsers = new Set(
+          (dataByKind.get("staff-acceptances") || [])
+            .filter((acceptance) =>
+              acceptance.role === "reporter"
+              && acceptance.agreement_version_id === publishedReporterJobAgreement?.id
+              && acceptance.agreement_sha256 === publishedReporterJobAgreement?.sha256
+            )
+            .map((acceptance) => acceptance.user_id)
+        );
         const acceptancesByIssue = new Map(
           acceptances.filter((item) => item.issue_id != null).map((item) => [String(item.issue_id), item])
         );
@@ -4155,6 +4170,7 @@ async function adminRoute(request, response, requestUrl, session) {
             id: `reporter-issue-${issue.id}`,
             user_id: issue.user_id,
             role: "Reporter",
+            agreement_type: "Service agreement",
             version: issue.agreement_version,
             status: acceptance ? "Accepted" : issue.status === "published" ? "Awaiting acceptance" : "Superseded",
             issued_at: issue.published_at,
@@ -4168,6 +4184,7 @@ async function adminRoute(request, response, requestUrl, session) {
             id: `reporter-legacy-acceptance-${acceptance.id}`,
             user_id: acceptance.user_id,
             role: "Reporter",
+            agreement_type: "Service agreement",
             version: acceptance.agreement_version,
             status: "Accepted · historical record",
             issued_at: null,
@@ -4176,6 +4193,23 @@ async function adminRoute(request, response, requestUrl, session) {
             rendered_content: null
           });
         });
+        if (publishedReporterJobAgreement) {
+          (dataByKind.get("reporter-applications") || []).forEach((application) => {
+            if (acceptedReporterJobUsers.has(application.user_id)) return;
+            records.push({
+              id: `reporter-job-agreement-pending-${application.id}`,
+              user_id: application.user_id,
+              role: "Reporter",
+              agreement_type: "Job agreement",
+              version: publishedReporterJobAgreement.version,
+              status: "Awaiting acceptance",
+              issued_at: publishedReporterJobAgreement.published_at,
+              accepted_at: null,
+              signer_name: null,
+              rendered_content: null
+            });
+          });
+        }
       }
 
       if (requestedRole === "all" || supportedRoles.has(requestedRole)) {
@@ -4202,6 +4236,7 @@ async function adminRoute(request, response, requestUrl, session) {
             id: `staff-acceptance-${acceptance.id}`,
             user_id: acceptance.user_id,
             role: acceptance.role,
+            agreement_type: "Job agreement",
             version: acceptance.agreement_version,
             status: "Accepted",
             issued_at: acceptedVersion?.published_at || null,
@@ -4223,6 +4258,7 @@ async function adminRoute(request, response, requestUrl, session) {
             id: `staff-pending-${person.user_id}`,
             user_id: person.user_id,
             role: roleKey,
+            agreement_type: "Job agreement",
             version: published.version,
             status: "Awaiting acceptance",
             issued_at: published.published_at,
@@ -8574,12 +8610,16 @@ const server = http.createServer((request, response) => {
               sendJson(response, 403, { error: "Only an approved reporter can review the staff agreement." });
               return;
             }
-            const [agreementResult, profileResult, acceptanceResult] = await Promise.all([
+            const [agreementResult, profileResult, reporterDetailsResult, acceptanceResult] = await Promise.all([
               supabaseRequest("/rest/v1/staff_role_agreement_versions?select=id,role,version,template_content,terms_snapshot,sha256,published_at&role=eq.reporter&status=eq.published&order=published_at.desc&limit=1", { token: session.token }),
               supabaseRequest(`/rest/v1/profiles?select=full_name,email,phone&id=eq.${encodeURIComponent(session.identity.id)}&limit=1`, { token: session.token }),
+              supabaseRequest(
+                `/rest/v1/reporter_application_private_details?select=mobile_number,date_of_birth,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code&application_id=eq.${encodeURIComponent(application.id)}&user_id=eq.${encodeURIComponent(session.identity.id)}&limit=1`,
+                { token: session.token }
+              ),
               supabaseRequest(`/rest/v1/staff_role_agreement_acceptances?select=id,agreement_version_id,agreement_version,agreement_sha256,rendered_content,rendered_sha256,accepted_at&user_id=eq.${encodeURIComponent(session.identity.id)}&role=eq.reporter&order=accepted_at.desc&limit=1`, { token: session.token })
             ]);
-            for (const result of [agreementResult, profileResult, acceptanceResult]) {
+            for (const result of [agreementResult, profileResult, reporterDetailsResult, acceptanceResult]) {
               if (!result.response.ok) {
                 sendJson(response, result.response.status, {
                   error: apiErrorMessage(result.payload, "The Reporter job agreement could not be loaded.")
@@ -8597,12 +8637,24 @@ const server = http.createServer((request, response) => {
               sendJson(response, 404, { error: "Your reporter profile could not be loaded." });
               return;
             }
+            const reporterDetails = reporterDetailsResult.payload?.[0];
+            if (!reporterDetails) {
+              sendJson(response, 409, { error: "Your reporter application details could not be loaded for agreement personalization." });
+              return;
+            }
             try {
               const resolvedContent = renderStaffAgreement(
                 agreement.template_content,
                 agreement.terms_snapshot || {},
-                profile,
-                { requested_role: "reporter", staff_role_name: "Reporter" }
+                {
+                  ...profile,
+                  phone: String(reporterDetails.mobile_number || "").trim() || profile.phone
+                },
+                {
+                  ...reporterDetails,
+                  requested_role: "reporter",
+                  staff_role_name: "Reporter"
+                }
               );
               const renderedSha256 = createHash("sha256").update(resolvedContent, "utf8").digest("hex");
               const acceptance = (acceptanceResult.payload || []).find((item) =>

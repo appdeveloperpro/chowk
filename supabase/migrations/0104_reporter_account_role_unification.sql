@@ -217,6 +217,40 @@ revoke all on function public.chowk_reporter_acknowledge_credential(bigint, text
 grant execute on function public.chowk_reporter_acknowledge_credential(bigint, text)
   to authenticated;
 
+create or replace function public.chowk_org_patch_newsroom_function(
+  target_function regprocedure,
+  original_text text,
+  replacement_text text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  definition text;
+  patched_definition text;
+  normalized_original text;
+  normalized_replacement text;
+begin
+  definition := regexp_replace(
+    pg_get_functiondef(target_function),
+    E'\r\n?',
+    E'\n',
+    'g'
+  );
+  normalized_original := regexp_replace(original_text, E'\r\n?', E'\n', 'g');
+  normalized_replacement := regexp_replace(replacement_text, E'\r\n?', E'\n', 'g');
+  patched_definition := replace(definition, normalized_original, normalized_replacement);
+  if patched_definition = definition then
+    raise exception 'Expected newsroom authorization check was not found in %', target_function;
+  end if;
+  execute patched_definition;
+end;
+$$;
+revoke all on function public.chowk_org_patch_newsroom_function(regprocedure, text, text)
+  from public, anon, authenticated;
+
 select public.chowk_org_patch_newsroom_function(
   'public.chowk_workspace_locations()'::regprocedure,
   'select role into actor_role from public.profiles where id=actor;',

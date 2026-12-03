@@ -50,6 +50,16 @@ test("reporter workspace access is derived from active reporter records", () => 
   assert.doesNotMatch(reporterUi, /identity\.role === "reporter"/);
 });
 
+test("reporter migration patching normalizes database function line endings", () => {
+  const patchHelper = migration.match(
+    /create or replace function public\.chowk_org_patch_newsroom_function[\s\S]*?\n\$\$;/
+  )?.[0];
+  assert.ok(patchHelper);
+  assert.match(patchHelper, /regexp_replace\(\s*pg_get_functiondef\(target_function\),\s*E'\\r\\n\?',\s*E'\\n'/);
+  assert.match(patchHelper, /regexp_replace\(original_text, E'\\r\\n\?', E'\\n'/);
+  assert.match(patchHelper, /regexp_replace\(replacement_text, E'\\r\\n\?', E'\\n'/);
+});
+
 test("reporter account-role choices are removed and navigation invites applications", () => {
   assert.match(adminUi, /const roles = \["subscriber", "publisher", "admin"\]/);
   assert.match(siteShell, /Become a reporter/);

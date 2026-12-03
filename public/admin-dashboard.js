@@ -544,6 +544,7 @@ let adminNotificationEventSource = null;
 let adminNotificationRealtimeAvailable = false;
 let adminNotificationRealtimeConnected = false;
 let adminNotificationRecords = [];
+let adminNotificationQueueVersions = null;
 const auditFilters = { q: "", table: "", action: "", from: "", to: "", page: 1, page_size: 25 };
 
 function makeElement(tag, className, text) {
@@ -590,6 +591,107 @@ function updateAdminNotificationStatus() {
     : adminNotificationRealtimeAvailable
       ? "Reconnecting to live alerts; inbox checks every 30 seconds."
       : "Live alerts unavailable; inbox checks every 30 seconds.";
+}
+
+function updateAdminNotificationWorkerStatus(health) {
+  const status = document.querySelector("#admin-notification-worker-status");
+  if (!status) return;
+  status.classList.remove("is-warning");
+  const worker = health?.stale_reminders;
+  if (!worker) {
+    status.textContent = "Stale-review reminder status is unavailable.";
+    status.classList.add("is-warning");
+    return;
+  }
+  if (worker.status === "disabled") {
+    status.textContent = "Stale-review reminders are disabled: database connection is not configured.";
+    status.classList.add("is-warning");
+    return;
+  }
+  if (worker.status === "waiting") {
+    status.textContent = "Stale-review reminders are waiting for the database connection.";
+    status.classList.add("is-warning");
+    return;
+  }
+
+  const lastSuccess = worker.last_success_at
+    ? new Date(worker.last_success_at).toLocaleString()
+    : "no successful check yet";
+  if (worker.status === "healthy") {
+    status.textContent = `Stale-review checks healthy · last run ${lastSuccess} · ${worker.reminders_created} reminder(s) created.`;
+  } else {
+    status.classList.add("is-warning");
+    const intervalMinutes = Math.round(Number(worker.interval_seconds) / 60) || 5;
+    status.textContent = `Stale-review checks need attention; retrying every ${intervalMinutes} minutes · last success: ${lastSuccess} · consecutive failures: ${worker.consecutive_failures || 0}.`;
+  }
+}
+
+function refreshAdminReviewQueue(section) {
+  if (activeSection !== section) return;
+  if (content.contains(document.activeElement) || content.querySelector("dialog[open]")) {
+    let notice = document.querySelector("#admin-queue-refresh-notice");
+    if (!notice) {
+      notice = makeElement("section", "admin-queue-refresh-notice");
+      notice.id = "admin-queue-refresh-notice";
+      notice.setAttribute("role", "status");
+      notice.append(makeElement("span", "", "This review queue changed while you were working."));
+      const refresh = makeElement("button", "", "Refresh queue");
+      refresh.type = "button";
+      refresh.addEventListener("click", () => {
+        notice.remove();
+        if (activeSection === section) {
+          if (section === "applications") {
+            void loadWorkflowPage(section, activeWorkflowTabs[section]);
+          } else {
+            void loadSection(section);
+          }
+        }
+      });
+      const dismiss = makeElement("button", "admin-queue-refresh-dismiss", "Dismiss");
+      dismiss.type = "button";
+      dismiss.setAttribute("aria-label", "Dismiss queue update notice");
+      dismiss.addEventListener("click", () => notice.remove());
+      notice.append(refresh, dismiss);
+      document.body.append(notice);
+    }
+    return;
+  }
+  if (section === "applications") {
+    void loadWorkflowPage(section, activeWorkflowTabs[section]);
+  } else {
+    void loadSection(section);
+  }
+}
+
+function handleAdminQueueChanged(section, generation) {
+  if (!adminNotificationSections.has(section)
+      || !Number.isSafeInteger(generation)
+      || generation < 1) return;
+  if (!adminNotificationQueueVersions) adminNotificationQueueVersions = {};
+  const previousGeneration = adminNotificationQueueVersions[section] || 0;
+  if (generation <= previousGeneration) return;
+  adminNotificationQueueVersions[section] = generation;
+  refreshAdminReviewQueue(section);
+}
+
+function applyAdminQueueVersions(queueVersions) {
+  if (!queueVersions || typeof queueVersions !== "object" || Array.isArray(queueVersions)) return;
+  const incoming = {};
+  for (const [section, rawGeneration] of Object.entries(queueVersions)) {
+    const generation = Number(rawGeneration);
+    if (adminNotificationSections.has(section)
+        && Number.isSafeInteger(generation)
+        && generation >= 0) {
+      incoming[section] = generation;
+    }
+  }
+  if (!adminNotificationQueueVersions) {
+    adminNotificationQueueVersions = incoming;
+    return;
+  }
+  for (const [section, generation] of Object.entries(incoming)) {
+    handleAdminQueueChanged(section, generation);
+  }
 }
 
 function renderAdminNotifications(data) {
@@ -641,6 +743,8 @@ async function loadAdminNotifications() {
   try {
     const result = await apiRequest("admin/notifications");
     adminNotificationRealtimeAvailable = result.realtime_available === true;
+    updateAdminNotificationWorkerStatus(result.delivery_health);
+    applyAdminQueueVersions(result.data?.queue_versions);
     if (adminNotificationRealtimeAvailable && !adminNotificationEventSource
         && typeof EventSource === "function") {
       const eventSource = new EventSource("/api/admin/notifications/stream");
@@ -658,6 +762,15 @@ async function loadAdminNotifications() {
       };
       eventSource.addEventListener("notification", () => {
         void loadAdminNotifications();
+      });
+      eventSource.addEventListener("queue_changed", (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+          handleAdminQueueChanged(payload.section, Number(payload.generation));
+        } catch {
+          const status = document.querySelector("#admin-notification-status");
+          if (status) status.textContent = "A live queue update could not be read; inbox polling will recover it.";
+        }
       });
     } else if (!adminNotificationRealtimeAvailable && adminNotificationEventSource) {
       adminNotificationEventSource.close();
@@ -757,6 +870,9 @@ function initializeAdminNotifications(isLegacyAdmin) {
   window.setInterval(() => {
     void loadAdminNotifications();
   }, 30_000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void loadAdminNotifications();
+  });
 }
 
 function unwrapData(result) {

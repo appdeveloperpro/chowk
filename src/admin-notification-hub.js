@@ -1,6 +1,7 @@
 const { Client } = require("pg");
 
 const notificationChannel = "chowk_admin_notifications";
+const reminderIntervalMs = 5 * 60_000;
 
 class AdminNotificationHub {
   constructor({
@@ -17,11 +18,59 @@ class AdminNotificationHub {
     this.retryDelay = 1000;
     this.retryTimer = null;
     this.heartbeatTimer = null;
+    this.reminderTimer = null;
+    this.lastConnectedAt = null;
+    this.lastDisconnectedAt = null;
+    this.reminderRunInFlight = false;
+    this.reminderHealth = {
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastErrorAt: null,
+      consecutiveFailures: 0,
+      remindersCreated: 0
+    };
     this.subscribers = new Map();
   }
 
   isAvailable() {
     return this.connected;
+  }
+
+  getHealth() {
+    let reminderStatus = "checking";
+    if (!this.connectionString) {
+      reminderStatus = "disabled";
+    } else if (!this.connected) {
+      reminderStatus = "waiting";
+    } else if (this.reminderHealth.consecutiveFailures
+        && (!this.reminderHealth.lastSuccessAt
+          || Date.parse(this.reminderHealth.lastErrorAt)
+            >= Date.parse(this.reminderHealth.lastSuccessAt))) {
+      reminderStatus = "degraded";
+    } else if (!this.reminderHealth.lastSuccessAt) {
+      reminderStatus = "checking";
+    } else if (Date.now() - Date.parse(this.reminderHealth.lastSuccessAt) > reminderIntervalMs * 2) {
+      reminderStatus = "delayed";
+    } else {
+      reminderStatus = "healthy";
+    }
+
+    return {
+      realtime: {
+        status: !this.connectionString ? "disabled" : this.connected ? "connected" : "reconnecting",
+        last_connected_at: this.lastConnectedAt,
+        last_disconnected_at: this.lastDisconnectedAt
+      },
+      stale_reminders: {
+        status: reminderStatus,
+        interval_seconds: reminderIntervalMs / 1000,
+        last_attempt_at: this.reminderHealth.lastAttemptAt,
+        last_success_at: this.reminderHealth.lastSuccessAt,
+        last_error_at: this.reminderHealth.lastErrorAt,
+        consecutive_failures: this.reminderHealth.consecutiveFailures,
+        reminders_created: this.reminderHealth.remindersCreated
+      }
+    };
   }
 
   start() {
@@ -60,6 +109,7 @@ class AdminNotificationHub {
       await client.query(`LISTEN ${notificationChannel}`);
       if (this.stopped || this.listener !== client) return;
       this.connected = true;
+      this.lastConnectedAt = new Date().toISOString();
       this.retryDelay = 1000;
       this.heartbeatTimer = setInterval(() => {
         Promise.resolve()
@@ -67,6 +117,11 @@ class AdminNotificationHub {
           .catch((error) => this.handleDisconnect(client, error));
       }, 30_000);
       this.heartbeatTimer.unref();
+      this.reminderTimer = setInterval(() => {
+        void this.runReminderCheck(client);
+      }, reminderIntervalMs);
+      this.reminderTimer.unref();
+      void this.runReminderCheck(client);
       this.logger.info("Admin notification realtime listener connected.");
     } catch (error) {
       this.handleDisconnect(client, error);
@@ -77,8 +132,11 @@ class AdminNotificationHub {
     if (this.listener !== client) return;
     this.listener = null;
     this.connected = false;
+    this.lastDisconnectedAt = new Date().toISOString();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
+    if (this.reminderTimer) clearInterval(this.reminderTimer);
+    this.reminderTimer = null;
     if (error) this.logger.error("Admin notification realtime listener disconnected:", error.message);
     Promise.resolve()
       .then(() => client.end())
@@ -86,6 +144,34 @@ class AdminNotificationHub {
         this.logger.error("Could not close the admin notification database listener:", closeError.message);
       });
     this.scheduleReconnect();
+  }
+
+  async runReminderCheck(client = this.listener) {
+    if (!client || !this.connected || this.reminderRunInFlight) return;
+    this.reminderRunInFlight = true;
+    this.reminderHealth.lastAttemptAt = new Date().toISOString();
+    try {
+      const result = await client.query(
+        "SELECT public.chowk_enqueue_stale_admin_notification_reminders() AS created_count"
+      );
+      const createdCount = Number(result.rows?.[0]?.created_count ?? 0);
+      if (!Number.isSafeInteger(createdCount) || createdCount < 0) {
+        throw new Error("The stale reminder worker returned an invalid count.");
+      }
+      this.reminderHealth.lastSuccessAt = new Date().toISOString();
+      this.reminderHealth.lastErrorAt = null;
+      this.reminderHealth.consecutiveFailures = 0;
+      this.reminderHealth.remindersCreated += createdCount;
+      if (createdCount) {
+        this.logger.info(`Queued ${createdCount} stale admin review reminder(s).`);
+      }
+    } catch (error) {
+      this.reminderHealth.lastErrorAt = new Date().toISOString();
+      this.reminderHealth.consecutiveFailures += 1;
+      this.logger.error("Stale admin review reminder check failed; it will retry:", error.message);
+    } finally {
+      this.reminderRunInFlight = false;
+    }
   }
 
   scheduleReconnect() {
@@ -108,8 +194,7 @@ class AdminNotificationHub {
       this.logger.error("Admin notification realtime received malformed JSON.");
       return;
     }
-    if (!Number.isSafeInteger(payload.notification_id)
-        || typeof payload.recipient_id !== "string"
+    if (typeof payload.recipient_id !== "string"
         || !payload.recipient_id) {
       this.logger.error("Admin notification realtime received an invalid event.");
       return;
@@ -117,7 +202,28 @@ class AdminNotificationHub {
 
     const recipients = this.subscribers.get(payload.recipient_id);
     if (!recipients) return;
-    const frame = `event: notification\ndata: ${JSON.stringify({ id: payload.notification_id })}\n\n`;
+    let frame;
+    if (payload.type === "queue_changed") {
+      const validSections = new Set([
+        "applications", "articles", "opinion-submissions", "comments", "reports"
+      ]);
+      if (!validSections.has(payload.section_key)
+          || !Number.isSafeInteger(payload.generation)
+          || payload.generation < 1) {
+        this.logger.error("Admin notification realtime received an invalid queue event.");
+        return;
+      }
+      frame = `event: queue_changed\ndata: ${JSON.stringify({
+        section: payload.section_key,
+        generation: payload.generation
+      })}\n\n`;
+    } else {
+      if (!Number.isSafeInteger(payload.notification_id)) {
+        this.logger.error("Admin notification realtime received an invalid event.");
+        return;
+      }
+      frame = `event: notification\ndata: ${JSON.stringify({ id: payload.notification_id })}\n\n`;
+    }
     for (const response of [...recipients]) {
       try {
         response.write(frame);
@@ -148,6 +254,8 @@ class AdminNotificationHub {
     this.retryTimer = null;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
+    if (this.reminderTimer) clearInterval(this.reminderTimer);
+    this.reminderTimer = null;
     const client = this.listener;
     this.listener = null;
     this.connected = false;

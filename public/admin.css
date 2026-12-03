@@ -3737,6 +3737,14 @@
   line-height: 1.5;
 }
 
+.admin-notification-heading .admin-notification-worker-status {
+  color: #68758a;
+}
+
+.admin-notification-heading .admin-notification-worker-status.is-warning {
+  color: #a64c22;
+}
+
 .admin-notification-read-all {
   flex: 0 0 auto;
   padding: 5px 0;
@@ -3807,4 +3815,46 @@
 
 .admin-notification-error {
   color: #b13d34;
+}
+
+.admin-queue-refresh-notice {
+  position: fixed;
+  z-index: 80;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  width: min(460px, calc(100vw - 32px));
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid #f0c4a8;
+  border-radius: 10px;
+  background: #fffaf6;
+  box-shadow: 0 12px 36px rgb(23 35 59 / 18%);
+  color: #60432f;
+  font-size: 12px;
+}
+
+.admin-queue-refresh-notice span {
+  flex: 1;
+  line-height: 1.5;
+}
+
+.admin-queue-refresh-notice button {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+  border: 1px solid #e8a77c;
+  border-radius: 6px;
+  background: #fff;
+  color: #9c4c1d;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.admin-queue-refresh-notice .admin-queue-refresh-dismiss {
+  padding: 7px 0;
+  border-color: transparent;
+  background: transparent;
+  color: #778094;
 }

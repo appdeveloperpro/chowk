@@ -163,7 +163,7 @@ $$;
 
 drop trigger if exists chowk_admin_refresh_reporter_application_queue
   on public.reporter_applications;
-create trigger chowk_admin_refresh_reporter_application_queue
+create constraint trigger chowk_admin_refresh_reporter_application_queue
 after insert or update on public.reporter_applications
 deferrable initially deferred
 for each row execute function public.chowk_refresh_reporter_application_queue();

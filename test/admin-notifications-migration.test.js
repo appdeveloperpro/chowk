@@ -56,6 +56,10 @@ test("queue refresh generations are private, persisted, and exposed to the inbox
   assert.match(reliabilityMigration, /recipient_id = \(select auth\.uid\(\)\)/i);
   assert.match(reliabilityMigration, /'queue_versions'/i);
   assert.match(reliabilityMigration, /'type', 'queue_changed'/i);
+  assert.match(
+    reliabilityMigration,
+    /create constraint trigger chowk_admin_refresh_reporter_application_queue[\s\S]*?deferrable initially deferred/i
+  );
   [
     "reporter_applications",
     "staff_onboarding",

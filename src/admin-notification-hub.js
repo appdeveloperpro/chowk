@@ -29,6 +29,7 @@ class AdminNotificationHub {
     this.reminderTimer = null;
     this.reporterDraftCleanupTimer = null;
     this.reporterDraftCleanupInFlight = false;
+    this.listenerQueryTails = new WeakMap();
     this.lastConnectedAt = null;
     this.lastDisconnectedAt = null;
     this.listenerQueryInFlight = null;
@@ -117,7 +118,7 @@ class AdminNotificationHub {
         await client.end();
         return;
       }
-      await client.query(`LISTEN ${notificationChannel}`);
+      await this.queryListener(client, `LISTEN ${notificationChannel}`);
       if (this.stopped || this.listener !== client) return;
       this.connected = true;
       this.lastConnectedAt = new Date().toISOString();
@@ -163,6 +164,13 @@ class AdminNotificationHub {
     this.scheduleReconnect();
   }
 
+  queryListener(client, ...args) {
+    const previousQuery = this.listenerQueryTails.get(client) || Promise.resolve();
+    const query = previousQuery.then(() => client.query(...args));
+    this.listenerQueryTails.set(client, query.then(() => undefined, () => undefined));
+    return query;
+  }
+
   async runReminderCheck(client = this.listener) {
     if (!client || !this.connected
         || this.reminderRunInFlight
@@ -171,7 +179,7 @@ class AdminNotificationHub {
     this.listenerQueryInFlight = client;
     this.reminderHealth.lastAttemptAt = new Date().toISOString();
     try {
-      const result = await client.query(
+      const result = await this.queryListener(client,
         "SELECT public.chowk_enqueue_stale_admin_notification_reminders() AS created_count"
       );
       const createdCount = Number(result.rows?.[0]?.created_count ?? 0);
@@ -199,7 +207,7 @@ class AdminNotificationHub {
     if (!client || !this.connected || this.listenerQueryInFlight === client) return;
     this.listenerQueryInFlight = client;
     try {
-      await client.query("SELECT 1");
+      await this.queryListener(client, "SELECT 1");
     } catch (error) {
       this.handleDisconnect(client, error);
     } finally {
@@ -213,7 +221,7 @@ class AdminNotificationHub {
     this.reporterDraftCleanupInFlight = true;
     this.listenerQueryInFlight = client;
     try {
-      const result = await client.query(
+      const result = await this.queryListener(client,
         "SELECT public.chowk_cleanup_expired_reporter_application_drafts() AS deleted_count"
       );
       const deletedCount = Number(result.rows?.[0]?.deleted_count ?? 0);
@@ -240,7 +248,7 @@ class AdminNotificationHub {
         this.logger.error("Reporter document cleanup is disabled because SUPABASE_URL must use HTTPS.");
         return;
       }
-      const tasks = await client.query(
+      const tasks = await this.queryListener(client,
         "SELECT * FROM public.chow_claim_reporter_document_cleanup_jobs()"
       );
       for (const task of tasks.rows || []) {
@@ -277,7 +285,7 @@ class AdminNotificationHub {
           }
         }
         try {
-          await client.query(
+          await this.queryListener(client,
             `UPDATE public.reporter_application_document_cleanup
              SET status = $2,
                  last_error = $3,

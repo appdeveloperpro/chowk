@@ -1426,6 +1426,7 @@ storyForm.addEventListener("submit", async (event) => {
       pendingThumbnailUploadPath = null;
     }
     if (editingArticle) {
+      body.expected_updated_at = editingArticle.updated_at;
       await request(`/api/workspace/articles/${editingArticle.id}`, "PATCH", body);
     } else {
       await request("/api/workspace/articles", "POST", body);

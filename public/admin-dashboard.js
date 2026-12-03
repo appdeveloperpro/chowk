@@ -129,6 +129,13 @@ window.addEventListener("beforeunload", () => {
   agreementPreviewUrls.clear();
 });
 
+let hasUnsavedAdminForm = false;
+window.addEventListener("beforeunload", (event) => {
+  if (!hasUnsavedAdminForm) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
+
 const modules = {
   articles: {
     path: "admin/articles",
@@ -153,6 +160,11 @@ const modules = {
       { name: "thumbnail_alt_text", label: "Thumbnail alternative text", type: "text", required: false, maxLength: 500 },
       { name: "thumbnail_credit_line", label: "Thumbnail credit / source", type: "text", required: false, maxLength: 200 },
       { name: "thumbnail_license_name", label: "Thumbnail license", type: "text", required: false, maxLength: 160 },
+      { name: "opinion_contributor_id", label: "Opinion contributor record ID (optional)", type: "number", required: false, min: 1 },
+      { name: "opinion_column_name", label: "Opinion column (optional)", type: "text", required: false, maxLength: 160 },
+      { name: "conflict_of_interest_disclosure", label: "Conflict-of-interest disclosure (optional)", type: "textarea", required: false, maxLength: 2000 },
+      { name: "fact_sources", label: "Fact sources (private)", type: "textarea", required: false, maxLength: 5000 },
+      { name: "ai_use_disclosure", label: "AI-use disclosure (optional)", type: "textarea", required: false, maxLength: 2000 }
     ]
   },
   "article-types": {
@@ -326,6 +338,10 @@ const modules = {
     description: "Manage your admin profile and account security."
   }
 };
+
+const adminPageSize = 50;
+const adminPageBySection = new Map();
+let sectionLoadVersion = 0;
 
 function renderLocationModule(root, results) {
   const addLocation = makeElement("button", "admin-primary-button admin-create-button", "Add location");
@@ -574,10 +590,15 @@ async function apiRequest(path, method = "GET", body) {
   }
 
   const response = await fetch(proxyUrl(path), options);
-  const result = await response.json().catch(() => ({}));
   if (response.status === 401) {
     window.location.replace("/admin");
     throw new Error("Your admin session has expired.");
+  }
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error(`The server returned an invalid response (HTTP ${response.status}). Please retry the request.`);
   }
   if (!response.ok) throw new Error(responseMessage(result));
   return result;
@@ -993,9 +1014,11 @@ function renderAgreementModeTabs(root) {
 
 async function loadWorkflowPage(page, tabKey = activeWorkflowTabs[page]) {
   document.body.classList.remove("admin-hr-theme");
+  const loadVersion = ++sectionLoadVersion;
   let agreementRoleData = null;
   if (page === "agreements") {
     const roleResult = await apiRequest(modules["role-agreements"].path).catch(() => null);
+    if (loadVersion !== sectionLoadVersion) return;
     agreementRoleData = roleResult ? unwrapData(roleResult) : null;
     workflowTabs.agreements = (agreementRoleData?.roles || []).map((role) => ({
       key: role.role,
@@ -1119,10 +1142,13 @@ async function loadWorkflowPage(page, tabKey = activeWorkflowTabs[page]) {
       const result = await apiRequest(modules["reporter-credentials"].path);
       renderReporterAdminSection("reporter-credentials", root, unwrapData(result));
     }
+    if (loadVersion !== sectionLoadVersion) return;
     content.replaceChildren(root);
   } catch (error) {
-    showPageError(error instanceof Error ? error.message : `${label} could not be loaded.`, () =>
-      void loadWorkflowPage(page, tabKey));
+    if (loadVersion === sectionLoadVersion) {
+      showPageError(error instanceof Error ? error.message : `${label} could not be loaded.`, () =>
+        void loadWorkflowPage(page, tabKey));
+    }
   }
 }
 
@@ -1162,6 +1188,7 @@ function renderConfigurationNavigation() {
 
 async function loadConfigurationPage(requestedSection = "configurations") {
   document.body.classList.remove("admin-hr-theme");
+  const loadVersion = ++sectionLoadVersion;
   const permittedSections = configurationSections.filter((section) =>
     canAccessConfigurationSection(section.key)
   );
@@ -1244,6 +1271,7 @@ async function loadConfigurationPage(requestedSection = "configurations") {
       renderOrganizationConfiguration(viewContent, selected);
     }
   } catch (error) {
+    if (loadVersion !== sectionLoadVersion) return;
     const panel = makeElement("section", "admin-error-panel");
     panel.append(
       makeElement("strong", "", "Couldn’t load this configuration."),
@@ -1255,11 +1283,13 @@ async function loadConfigurationPage(requestedSection = "configurations") {
     panel.append(retry);
     viewContent.append(panel);
   }
+  if (loadVersion !== sectionLoadVersion) return;
   content.replaceChildren(root);
 }
 
 async function loadSection(section) {
   document.body.classList.remove("admin-hr-theme");
+  const loadVersion = ++sectionLoadVersion;
   if (legacySectionRoutes[section]) {
     const destination = legacySectionRoutes[section];
     if (workflowTabs[destination]) {
@@ -1294,10 +1324,11 @@ async function loadSection(section) {
   if (section === "overview") {
     try {
       const result = await apiRequest("admin/dashboard");
+      if (loadVersion !== sectionLoadVersion) return;
       overviewData = unwrapData(result) || {};
       renderOverview();
     } catch (error) {
-      showPageError(error.message, () => void loadSection(section));
+      if (loadVersion === sectionLoadVersion) showPageError(error.message, () => void loadSection(section));
     }
     return;
   }
@@ -1315,6 +1346,7 @@ async function loadSection(section) {
   if (section === "staff-roles") {
     try {
       const result = await apiRequest(modules["staff-roles"].path);
+      if (loadVersion !== sectionLoadVersion) return;
       const root = makeElement("div", "admin-section");
       addHeading(root, "NEWSROOM · PEOPLE", "Newsroom roles", modules["staff-roles"].description);
       const actions = pageActions(root);
@@ -1325,7 +1357,7 @@ async function loadSection(section) {
       renderStaffRoleCatalog(root, unwrapData(result) || []);
       content.replaceChildren(root);
     } catch (error) {
-      showPageError(error.message, () => void loadSection(section));
+      if (loadVersion === sectionLoadVersion) showPageError(error.message, () => void loadSection(section));
     }
     return;
   }
@@ -1337,7 +1369,13 @@ async function loadSection(section) {
   }
 
   const requests = [
-    { label, path: config.path, main: true },
+    {
+      label,
+      path: ["articles", "comments", "reports"].includes(section)
+        ? `${config.path}?limit=${adminPageSize}&offset=${(adminPageBySection.get(section) || 0) * adminPageSize}`
+        : config.path,
+      main: true
+    },
     ...(config.related || []).map((item) => ({ ...item, main: false }))
   ];
   const results = await Promise.all(
@@ -1353,10 +1391,19 @@ async function loadSection(section) {
       }
     })
   );
+  if (loadVersion !== sectionLoadVersion) return;
   const mainResult = results[0];
   if (mainResult.error) {
     showPageError(mainResult.error, () => void loadSection(section));
     return;
+  }
+  if (["articles", "comments", "reports"].includes(section)) {
+    results[0].pagination = results[0].meta || {};
+    const lastPage = Math.max(0, Math.ceil((results[0].pagination.total || 0) / adminPageSize) - 1);
+    if ((adminPageBySection.get(section) || 0) > lastPage) {
+      adminPageBySection.set(section, lastPage);
+      return loadSection(section);
+    }
   }
   renderModule(section, results);
 }
@@ -1453,6 +1500,30 @@ function renderModule(section, results) {
     reportButton.addEventListener("click", () => void openDailySubmissionReport(reportButton));
     actions.append(reportButton);
   }
+  const pagination = results[0]?.pagination;
+  if (pagination && Number.isSafeInteger(pagination.total)) {
+    const page = adminPageBySection.get(section) || 0;
+    const pages = Math.max(1, Math.ceil(pagination.total / adminPageSize));
+    const controls = makeElement("nav", "admin-page-actions admin-pagination");
+    controls.setAttribute("aria-label", `${label} pages`);
+    controls.append(makeElement("span", "", `Page ${page + 1} of ${pages} · ${pagination.total} records`));
+    const previous = makeElement("button", "admin-secondary-button", "Previous");
+    previous.type = "button";
+    previous.disabled = page === 0;
+    previous.addEventListener("click", () => {
+      adminPageBySection.set(section, page - 1);
+      void loadSection(section);
+    });
+    const next = makeElement("button", "admin-secondary-button", "Next");
+    next.type = "button";
+    next.disabled = page + 1 >= pages;
+    next.addEventListener("click", () => {
+      adminPageBySection.set(section, page + 1);
+      void loadSection(section);
+    });
+    controls.append(previous, next);
+    root.append(controls);
+  }
   if (actions.childElementCount) root.append(actions);
 
   results.forEach((result) => {
@@ -1487,13 +1558,12 @@ function escapeHtml(value) {
 }
 
 async function openDailySubmissionReport(button) {
-  const today = new Date();
-  const suggested = [
-    today.getFullYear(),
-    String(today.getMonth() + 1).padStart(2, "0"),
-    String(today.getDate()).padStart(2, "0")
-  ].join("-");
-  const date = window.prompt("Report date (YYYY-MM-DD; report timezone is UTC)", suggested);
+  const todayParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(new Date());
+  const today = Object.fromEntries(todayParts.map((part) => [part.type, part.value]));
+  const suggested = `${today.year}-${today.month}-${today.day}`;
+  const date = window.prompt("Report date (YYYY-MM-DD; report timezone is Asia/Kolkata)", suggested);
   if (!date) return;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     void showAdminMessage("Invalid date", "Enter the date in YYYY-MM-DD format.");
@@ -1513,13 +1583,13 @@ async function openDailySubmissionReport(button) {
       <td>${escapeHtml(item.author?.full_name || item.author?.email || "—")}</td>
       <td>${escapeHtml(item.reporting_location?.name || "—")}</td>
       <td>${escapeHtml(String(item.workflow_status || "draft").replaceAll("_", " "))}</td>
-      <td>${escapeHtml(item.submitted_at ? new Date(item.submitted_at).toLocaleString() : "—")}</td>
+      <td>${escapeHtml(item.submitted_at ? new Date(item.submitted_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—")}</td>
       <td>${escapeHtml(item.review_note || "—")}</td>
     </tr>`).join("");
     reportWindow.document.open();
     reportWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Daily newsroom report ${escapeHtml(date)}</title>
       <style>body{font:14px Arial,sans-serif;margin:32px;color:#253149}h1{font-size:24px}p{color:#68758a}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{border:1px solid #d9dee7;padding:9px;text-align:left;vertical-align:top}th{background:#f3f5f8}@media print{button{display:none}}</style>
-      </head><body><h1>Daily newsroom submission report</h1><p>Date: ${escapeHtml(date)} (UTC) · ${submissions.length} submission(s)</p>
+      </head><body><h1>Daily newsroom submission report</h1><p>Date: ${escapeHtml(date)} (Asia/Kolkata) · ${submissions.length} submission(s)</p>
       <table><thead><tr><th>Headline</th><th>Reporter</th><th>Location</th><th>Workflow status</th><th>Submitted</th><th>Latest note</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6">No stories were submitted on this date.</td></tr>'}</tbody></table>
       <button onclick="window.print()">Print / Save as PDF</button></body></html>`);
@@ -3523,13 +3593,17 @@ function renderStaffRoleCatalog(root, roles) {
 }
 
 async function loadHrManagement() {
+  const loadVersion = ++sectionLoadVersion;
   content.replaceChildren(makeElement("div", "admin-loading", "Loading HR configuration…"));
   try {
     const result = await apiRequest("admin/hr/configuration");
+    if (loadVersion !== sectionLoadVersion) return;
     hrManagementData = unwrapData(result) || {};
     renderHrManagement();
   } catch (error) {
-    showPageError(error instanceof Error ? error.message : "HR configuration could not be loaded.", loadHrManagement);
+    if (loadVersion === sectionLoadVersion) {
+      showPageError(error instanceof Error ? error.message : "HR configuration could not be loaded.", loadHrManagement);
+    }
   }
 }
 
@@ -6117,6 +6191,73 @@ function addRowActions(container, row, section) {
   }
 }
 
+function localDateTimeInputValue(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
+  const pad = (part) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+async function openStoryAssetPicker(onSelect) {
+  let assets;
+  try {
+    const result = await fetch("/api/workspace/assets?type=image&status=active", { cache: "no-store" });
+    const payload = await result.json();
+    if (!result.ok) throw new Error(responseMessage(payload));
+    assets = Array.isArray(payload.data) ? payload.data : [];
+  } catch (error) {
+    void showAdminMessage("Asset Library unavailable", error.message);
+    return;
+  }
+  const dialog = document.createElement("dialog");
+  dialog.className = "admin-json-dialog";
+  const body = makeElement("section", "admin-json-form");
+  body.append(makeElement("h2", "", "Choose a story thumbnail"));
+  body.append(makeElement("p", "admin-dialog-help", "Selecting an image also fills its alternative text and attribution fields."));
+  if (!assets.length) body.append(makeElement("p", "admin-empty", "No active image assets are available."));
+  assets.forEach((asset) => {
+    const item = makeElement("button", "admin-story-asset-option");
+    item.type = "button";
+    const image = document.createElement("img");
+    image.src = asset.preview_url;
+    image.alt = asset.alt_text || "";
+    item.append(image, makeElement("span", "", asset.title || asset.storage_path));
+    item.addEventListener("click", () => {
+      onSelect(asset);
+      dialog.close();
+    });
+    body.append(item);
+  });
+  const cancel = makeElement("button", "admin-secondary-button", "Cancel");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => dialog.close());
+  body.append(cancel);
+  dialog.append(body);
+  document.body.append(dialog);
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.showModal();
+}
+
+function openStoryPreview(form) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "admin-json-dialog";
+  const body = makeElement("article", "admin-json-form admin-story-preview");
+  body.append(makeElement("span", "admin-eyebrow", form.elements.content_type.selectedOptions[0]?.textContent || "STORY"));
+  body.append(makeElement("h2", "", form.elements.title.value.trim() || "Story headline"));
+  const excerpt = form.elements.excerpt.value.trim();
+  if (excerpt) body.append(makeElement("p", "admin-dialog-help", excerpt));
+  const story = makeElement("div", "admin-story-preview-content", form.elements.content.value || "Story content preview");
+  body.append(story);
+  const close = makeElement("button", "admin-secondary-button", "Close preview");
+  close.type = "button";
+  close.addEventListener("click", () => dialog.close());
+  body.append(close);
+  dialog.append(body);
+  document.body.append(dialog);
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.showModal();
+}
+
 async function openConfiguredRecordDialog(section, existing) {
   const config = modules[section];
   if (!config?.formFields) return;
@@ -6153,11 +6294,52 @@ async function openConfiguredRecordDialog(section, existing) {
   }
   openFormDialog(
     `${isEditing ? "Edit" : "Add"} ${singular(sectionLabels[section] || section.replaceAll("-", " "))}`,
-    config.description,
+    section === "articles"
+      ? `${config.description} Story fields are recoverable in this browser tab for up to 12 hours. Private reporting and disclosure notes are never included.`
+      : config.description,
     (form) => {
       config.formFields.forEach((field) => {
         if (section === "reporter-positions" && isEditing && field.name === "position_code") return;
         const value = existing?.[field.name];
+        if (section === "articles" && field.name === "thumbnail_url") {
+          const label = makeElement("label", "admin-form-field");
+          label.append(makeElement("span", "", field.label));
+          const input = document.createElement("input");
+          input.name = field.name;
+          input.type = "text";
+          input.maxLength = field.maxLength;
+          input.required = field.required !== false;
+          input.value = value == null ? "" : String(value);
+          const choose = makeElement("button", "admin-secondary-button", "Choose from Asset Library");
+          choose.type = "button";
+          choose.addEventListener("click", () => void openStoryAssetPicker((asset) => {
+            input.value = asset.storage_path;
+            input.dataset.previewUrl = asset.preview_url || "";
+            input.dataset.selectedPath = asset.storage_path;
+            form.elements.thumbnail_alt_text.value = asset.alt_text || "";
+            form.elements.thumbnail_credit_line.value = asset.credit_line || "";
+            form.elements.thumbnail_license_name.value = asset.license_name || "";
+            [input, form.elements.thumbnail_alt_text, form.elements.thumbnail_credit_line, form.elements.thumbnail_license_name]
+              .forEach((field) => field.dispatchEvent(new Event("input", { bubbles: true })));
+            updatePreview();
+          }));
+          const preview = makeElement("img", "admin-story-asset-preview");
+          preview.alt = "Selected story thumbnail preview";
+          preview.hidden = true;
+          const updatePreview = () => {
+            const previewUrl = input.value === input.dataset.selectedPath
+              ? input.dataset.previewUrl
+              : existing?.thumbnail_asset_id && input.value === existing.thumbnail_url
+                ? existing.thumbnail_url
+                : "";
+            preview.hidden = !previewUrl;
+            if (previewUrl) preview.src = previewUrl;
+          };
+          input.addEventListener("input", updatePreview);
+          label.append(input, choose, preview);
+          form.append(label);
+          return;
+        }
         if (section === "contributors" && field.name === "profile_id") {
           const label = makeElement("label", "admin-form-field");
           label.append(makeElement("span", "", "Linked staff member"));
@@ -6391,7 +6573,7 @@ async function openConfiguredRecordDialog(section, existing) {
           }
         } else if (value !== null && value !== undefined) {
           input.value = field.type === "datetime-local"
-            ? String(value).slice(0, 16)
+            ? localDateTimeInputValue(value)
             : String(value);
         }
         label.append(input);
@@ -6413,9 +6595,13 @@ async function openConfiguredRecordDialog(section, existing) {
         };
         priority.addEventListener("change", updateBreakingRequestRequirement);
         updateBreakingRequestRequirement();
+        const previewButton = makeElement("button", "admin-secondary-button", "Preview story");
+        previewButton.type = "button";
+        previewButton.addEventListener("click", () => openStoryPreview(form));
+        form.append(previewButton);
       }
     },
-    async (formData) => {
+    async (formData, form) => {
       const payload = Object.fromEntries(formData.entries());
       if (section === "reporter-positions") {
         payload.is_active = form.elements.is_active.checked;
@@ -6430,7 +6616,9 @@ async function openConfiguredRecordDialog(section, existing) {
           throw new Error("A reason is required to record this admin edit.");
         }
         payload.change_reason = reason.trim();
+        payload.expected_updated_at = form.dataset.expectedUpdatedAt || existing.updated_at;
       }
+
       if (section === "articles" && payload.thumbnail_url && !payload.thumbnail_alt_text?.trim()) {
         throw new Error("Add alternative text for the selected story thumbnail.");
       }
@@ -6474,7 +6662,13 @@ async function openConfiguredRecordDialog(section, existing) {
       await apiRequest(path, isEditing ? "PATCH" : "POST", payload);
       await loadSection(section);
     },
-    isEditing ? "Save changes" : `Create ${singular(sectionLabels[section] || section.replaceAll("-", " "))}`
+    isEditing ? "Save changes" : `Create ${singular(sectionLabels[section] || section.replaceAll("-", " "))}`,
+    section === "articles" && sessionIdentity?.id
+      ? {
+        autosaveKey: `chowk.admin.story-draft.v1:${sessionIdentity.id}:${existing?.id || "new"}`,
+        expectedUpdatedAt: existing?.updated_at
+      }
+      : {}
   );
 }
 
@@ -7056,7 +7250,80 @@ function addRoleField(form, value = "subscriber") {
   return select;
 }
 
-function openFormDialog(title, helpText, fields, onSubmit, submitLabel = "Save changes") {
+const privateStoryDraftFields = new Set([
+  "reporting_sources",
+  "reporting_evidence",
+  "contact_status",
+  "contact_notes",
+  "author_disclosure",
+  "breaking_review_note",
+  "conflict_of_interest_disclosure",
+  "fact_sources",
+  "ai_use_disclosure"
+]);
+
+function recoverStoryDraft(form, key, status) {
+  try {
+    const stored = sessionStorage.getItem(key);
+    if (!stored) return false;
+    const draft = JSON.parse(stored);
+    if (!draft || !Number.isFinite(draft.savedAt)
+        || Date.now() - draft.savedAt > 12 * 60 * 60 * 1000
+        || !draft.values || typeof draft.values !== "object") {
+      sessionStorage.removeItem(key);
+      return false;
+    }
+    if (!window.confirm("An unsaved story draft from this tab was found. Restore it? Private reporting and disclosure notes are not included in recovery.")) {
+      sessionStorage.removeItem(key);
+      return false;
+    }
+    if (typeof draft.expectedUpdatedAt === "string") {
+      form.dataset.expectedUpdatedAt = draft.expectedUpdatedAt;
+    }
+    for (const field of form.elements) {
+      if (!field.name || privateStoryDraftFields.has(field.name)
+          || !Object.hasOwn(draft.values, field.name)) continue;
+      if (field.type === "checkbox") field.checked = draft.values[field.name] === true;
+      else if (field.type !== "submit" && field.type !== "button") {
+        field.value = String(draft.values[field.name] ?? "");
+      }
+    }
+    const versionChanged = draft.expectedUpdatedAt
+      && draft.expectedUpdatedAt !== form.dataset.currentUpdatedAt;
+    status.textContent = versionChanged
+      ? "Recovered the draft, but the story changed since it was saved. Saving will be blocked until you reload; copy your recovered text before doing so."
+      : "Recovered this tab’s saved story fields. Private reporting and disclosure notes must be re-entered.";
+    status.hidden = false;
+    return true;
+  } catch (error) {
+    status.textContent = `Story draft recovery is unavailable: ${error.message}`;
+    status.hidden = false;
+    return false;
+  }
+}
+
+function saveStoryDraft(form, key, status) {
+  const values = {};
+  for (const field of form.elements) {
+    if (!field.name || privateStoryDraftFields.has(field.name)
+        || field.type === "submit" || field.type === "button") continue;
+    values[field.name] = field.type === "checkbox" ? field.checked : field.value;
+  }
+  try {
+    sessionStorage.setItem(key, JSON.stringify({
+      savedAt: Date.now(),
+      expectedUpdatedAt: form.dataset.expectedUpdatedAt || "",
+      values
+    }));
+    status.textContent = "Draft recovery is active for this tab. Private reporting and disclosure notes are excluded.";
+    status.hidden = false;
+  } catch (error) {
+    status.textContent = `Draft recovery could not save in this browser tab: ${error.message}`;
+    status.hidden = false;
+  }
+}
+
+function openFormDialog(title, helpText, fields, onSubmit, submitLabel = "Save changes", options = {}) {
   const dialog = document.createElement("dialog");
   dialog.className = "admin-json-dialog";
   const form = makeElement("form", "admin-json-form admin-account-form");
@@ -7065,6 +7332,48 @@ function openFormDialog(title, helpText, fields, onSubmit, submitLabel = "Save c
   form.append(makeElement("h2", "", title));
   form.append(makeElement("p", "admin-dialog-help", helpText));
   fields(form);
+  if (options.autosaveKey) {
+    form.dataset.currentUpdatedAt = options.expectedUpdatedAt || "";
+    form.dataset.expectedUpdatedAt = options.expectedUpdatedAt || "";
+  }
+  const recoveryStatus = makeElement("p", "admin-dialog-help");
+  recoveryStatus.hidden = true;
+  recoveryStatus.setAttribute("role", "status");
+  let restoredDraft = options.autosaveKey
+    ? recoverStoryDraft(form, options.autosaveKey, recoveryStatus)
+    : false;
+  if (options.autosaveKey) form.append(recoveryStatus);
+  let dirty = false;
+  const updateDirtyState = () => {
+    dirty = true;
+    hasUnsavedAdminForm = true;
+  };
+  form.addEventListener("input", updateDirtyState);
+  form.addEventListener("change", updateDirtyState);
+  if (restoredDraft) {
+    dirty = true;
+    hasUnsavedAdminForm = true;
+  }
+  let autosaveTimer;
+  const scheduleAutosave = () => {
+    if (!options.autosaveKey) return;
+    window.clearTimeout(autosaveTimer);
+    autosaveTimer = window.setTimeout(
+      () => saveStoryDraft(form, options.autosaveKey, recoveryStatus),
+      300
+    );
+  };
+  const flushAutosave = () => {
+    if (options.autosaveKey && dirty) {
+      window.clearTimeout(autosaveTimer);
+      saveStoryDraft(form, options.autosaveKey, recoveryStatus);
+    }
+  };
+  if (options.autosaveKey) {
+    form.addEventListener("input", scheduleAutosave);
+    form.addEventListener("change", scheduleAutosave);
+    window.addEventListener("beforeunload", flushAutosave);
+  }
   const error = makeElement("p", "admin-error");
   error.hidden = true;
   error.setAttribute("role", "alert");
@@ -7072,7 +7381,21 @@ function openFormDialog(title, helpText, fields, onSubmit, submitLabel = "Save c
   const actions = makeElement("div", "admin-dialog-actions");
   const cancel = makeElement("button", "admin-secondary-button", "Cancel");
   cancel.type = "button";
-  cancel.addEventListener("click", () => dialog.close());
+  const closeForm = () => {
+    if (dirty && !window.confirm("Discard your unsaved changes?")) return;
+    dirty = false;
+    hasUnsavedAdminForm = false;
+    window.clearTimeout(autosaveTimer);
+    if (options.autosaveKey) {
+      try {
+        sessionStorage.removeItem(options.autosaveKey);
+      } catch (error) {
+        void showAdminMessage("Story recovery could not be cleared", error.message);
+      }
+    }
+    dialog.close();
+  };
+  cancel.addEventListener("click", closeForm);
   const submit = makeElement("button", "admin-primary-button", submitLabel);
   submit.type = "submit";
   actions.append(cancel, submit);
@@ -7086,7 +7409,17 @@ function openFormDialog(title, helpText, fields, onSubmit, submitLabel = "Save c
     submit.disabled = true;
     submit.textContent = "Saving…";
     try {
-      await onSubmit(new FormData(form));
+      await onSubmit(new FormData(form), form);
+      dirty = false;
+      hasUnsavedAdminForm = false;
+      window.clearTimeout(autosaveTimer);
+      if (options.autosaveKey) {
+        try {
+          sessionStorage.removeItem(options.autosaveKey);
+        } catch (error) {
+          void showAdminMessage("Story saved; tab recovery could not be cleared", error.message);
+        }
+      }
       dialog.close();
     } catch (reason) {
       error.textContent = reason instanceof Error ? reason.message : "The request failed.";
@@ -7096,7 +7429,17 @@ function openFormDialog(title, helpText, fields, onSubmit, submitLabel = "Save c
       submit.textContent = submitLabel;
     }
   });
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.addEventListener("cancel", (event) => {
+    if (!dirty) return;
+    event.preventDefault();
+    closeForm();
+  });
+  dialog.addEventListener("close", () => {
+    window.clearTimeout(autosaveTimer);
+    window.removeEventListener("beforeunload", flushAutosave);
+    hasUnsavedAdminForm = false;
+    dialog.remove();
+  }, { once: true });
   dialog.showModal();
   return dialog;
 }

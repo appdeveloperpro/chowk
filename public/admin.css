@@ -3189,6 +3189,54 @@
   color: #5f6b80;
 }
 
+.admin-pagination {
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.admin-pagination > span {
+  margin-right: auto;
+  color: #68758a;
+  font-size: 13px;
+}
+
+.admin-story-asset-option {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid #dce2eb;
+  border-radius: 8px;
+  background: #fff;
+  color: #27334a;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-story-asset-option img,
+.admin-story-asset-preview {
+  width: 88px;
+  height: 58px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.admin-story-asset-preview {
+  width: min(100%, 360px);
+  height: auto;
+  max-height: 220px;
+}
+
+.admin-story-preview-content {
+  max-height: 55vh;
+  overflow: auto;
+  color: #27334a;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
 .admin-form-field {
   gap: 7px;
   color: #4e5a70;

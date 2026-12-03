@@ -5228,14 +5228,30 @@ async function adminRoute(request, response, requestUrl, session) {
     const collectionMatch = pathname.match(/^\/api\/admin\/(locations|reporter-positions|reporter-applications|live-streams|reports|comments|media|audit-logs|contributors|content-assignments|opinion-submissions)$/);
     const collection = collectionMatch && collections[collectionMatch[1]];
     if (collection && request.method === "GET") {
+      const pagedModeration = ["article_reports", "comments"].includes(collection.table);
+      const limitInput = requestUrl.searchParams.get("limit");
+      const offsetInput = requestUrl.searchParams.get("offset");
+      const pageLimit = pagedModeration && limitInput !== null ? Number(limitInput) : 50;
+      const pageOffset = pagedModeration && offsetInput !== null ? Number(offsetInput) : 0;
+      if (pagedModeration && (
+        !Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 100
+        || !Number.isSafeInteger(pageOffset) || pageOffset < 0
+      )) {
+        sendJson(response, 400, { error: "Choose a valid moderation page and page size." });
+        return;
+      }
       const query = new URLSearchParams({
         select: collection.select,
         order: collection.order,
-        limit: collection.table === "reporter_applications" ? "1000" : "200"
+        limit: pagedModeration ? String(pageLimit)
+          : collection.table === "reporter_applications" ? "1000" : "200"
       });
+      if (pagedModeration) query.set("offset", String(pageOffset));
       if (collection.table === "article_reports") query.set("status", "eq.open");
       if (collection.table === "comments") query.set("is_approved", "eq.false");
-      const result = await supabaseRequest(`/rest/v1/${collection.table}?${query}`, { token });
+      const result = await supabaseRequest(`/rest/v1/${collection.table}?${query}`, {
+        token, ...(pagedModeration ? { prefer: "count=exact" } : {})
+      });
       if (result.response.ok && collection.table === "reporter_applications") {
         const applications = Array.isArray(result.payload) ? result.payload : [];
         const applicationIds = applications
@@ -5281,8 +5297,16 @@ async function adminRoute(request, response, requestUrl, session) {
           }));
         }
       }
+      const rangeTotal = result.response.headers.get("content-range")?.split("/").at(-1);
+      const total = rangeTotal && rangeTotal !== "*" ? Number(rangeTotal) : null;
       sendJson(response, result.response.status, result.response.ok
-        ? { success: true, data: result.payload }
+        ? {
+          success: true,
+          data: result.payload,
+          ...(pagedModeration && Number.isSafeInteger(total) ? {
+            meta: { total, limit: pageLimit, offset: pageOffset }
+          } : {})
+        }
         : { error: apiErrorMessage(result.payload, `${collection.table} could not be loaded.`) });
       return;
     }
@@ -5828,7 +5852,7 @@ async function adminRoute(request, response, requestUrl, session) {
         supabaseRequest("/rest/v1/articles?select=id&status=eq.published&limit=1", { token, prefer: "count=exact" }),
         supabaseRequest("/rest/v1/profiles?select=id&limit=1", { token, prefer: "count=exact" }),
         supabaseRequest("/rest/v1/categories?select=id&limit=1", { token, prefer: "count=exact" }),
-        supabaseRequest("/rest/v1/articles?select=id,title,slug,status,published_at,created_at&order=created_at.desc&limit=5", { token }),
+        supabaseRequest("/rest/v1/articles?select=id,title,slug,excerpt,content,content_type,news_priority,reporting_sources,reporting_evidence,contact_status,contact_notes,author_disclosure,breaking_review_status,breaking_review_note,breaking_reviewed_at,breaking_expires_at,category_id,image_url,video_url,audio_url,thumbnail_url,thumbnail_asset_id,thumbnail_alt_text,thumbnail_credit_line,thumbnail_license_name,opinion_contributor_id,opinion_column_name,conflict_of_interest_disclosure,fact_sources,ai_use_disclosure,reporting_location_id,status,workflow_status,published_at,created_at,updated_at&order=created_at.desc&limit=5", { token }),
         supabaseRequest("/rest/v1/profiles?select=id,full_name,role,created_at&order=created_at.desc&limit=5", { token })
       ]);
       for (const result of [articles, published, profiles, categories, recentArticles, recentUsers]) {
@@ -5850,14 +5874,30 @@ async function adminRoute(request, response, requestUrl, session) {
     }
 
     if (pathname === "/api/admin/articles" && request.method === "GET") {
+      const limitInput = requestUrl.searchParams.get("limit");
+      const offsetInput = requestUrl.searchParams.get("offset");
+      const pageLimit = limitInput === null ? 50 : Number(limitInput);
+      const pageOffset = offsetInput === null ? 0 : Number(offsetInput);
+      if (!Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 100
+          || !Number.isSafeInteger(pageOffset) || pageOffset < 0) {
+        sendJson(response, 400, { error: "Choose a valid story page and page size." });
+        return;
+      }
       const query = new URLSearchParams({
-        select: "id,title,slug,excerpt,content,content_type,news_priority,reporting_sources,reporting_evidence,contact_status,contact_notes,author_disclosure,breaking_review_status,breaking_review_note,breaking_reviewed_at,breaking_expires_at,category_id,image_url,video_url,audio_url,thumbnail_url,thumbnail_asset_id,thumbnail_alt_text,thumbnail_credit_line,thumbnail_license_name,reporting_location_id,status,workflow_status,published_at,created_at",
+        select: "id,title,slug,excerpt,content,content_type,news_priority,reporting_sources,reporting_evidence,contact_status,contact_notes,author_disclosure,breaking_review_status,breaking_review_note,breaking_reviewed_at,breaking_expires_at,category_id,image_url,video_url,audio_url,thumbnail_url,thumbnail_asset_id,thumbnail_alt_text,thumbnail_credit_line,thumbnail_license_name,opinion_contributor_id,opinion_column_name,conflict_of_interest_disclosure,fact_sources,ai_use_disclosure,reporting_location_id,status,workflow_status,published_at,created_at,updated_at",
         order: "created_at.desc",
-        limit: "100"
+        limit: String(pageLimit),
+        offset: String(pageOffset)
       });
-      const result = await supabaseRequest(`/rest/v1/articles?${query}`, { token });
+      const result = await supabaseRequest(`/rest/v1/articles?${query}`, { token, prefer: "count=exact" });
+      const rangeTotal = result.response.headers.get("content-range")?.split("/").at(-1);
+      const total = rangeTotal && rangeTotal !== "*" ? Number(rangeTotal) : null;
       sendJson(response, result.response.status, result.response.ok
-        ? { success: true, data: await signArticlesMedia(result.payload || [], token) }
+        ? {
+          success: true,
+          data: await signArticlesMedia(result.payload || [], token),
+          ...(Number.isSafeInteger(total) ? { meta: { total, limit: pageLimit, offset: pageOffset } } : {})
+        }
         : { error: apiErrorMessage(result.payload, "Stories could not be loaded.") });
       return;
     }
@@ -5879,11 +5919,10 @@ async function adminRoute(request, response, requestUrl, session) {
       const query = new URLSearchParams({
         select: "id,title,slug,workflow_status,submitted_at,review_note,author:profiles!articles_author_id_fkey(full_name,email),reporting_location:locations!articles_reporting_location_id_fkey(name,location_type)",
         submitted_at: `gte.${startDate.toISOString()}`,
-        order: "submitted_at.asc",
-        limit: "1000"
+        order: "submitted_at.asc"
       });
       query.set("and", `(submitted_at.lt.${nextDate.toISOString()})`);
-      const result = await supabaseRequest(`/rest/v1/articles?${query}`, { token });
+      const result = await supabaseRequestAll(`/rest/v1/articles?${query}`, { token });
       sendJson(response, result.response.status, result.response.ok
         ? { success: true, data: { date, timezone: "Asia/Kolkata", submissions: result.payload || [] } }
         : { error: apiErrorMessage(result.payload, "The daily submission report could not be loaded.") });
@@ -5893,7 +5932,7 @@ async function adminRoute(request, response, requestUrl, session) {
     const articleDetail = pathname.match(/^\/api\/admin\/articles\/(\d+)$/);
     if (articleDetail && request.method === "GET") {
       const result = await supabaseRequest(
-        `/rest/v1/articles?select=id,title,slug,excerpt,content,content_type,news_priority,reporting_sources,reporting_evidence,contact_status,contact_notes,author_disclosure,breaking_review_status,breaking_review_note,breaking_reviewed_at,breaking_expires_at,category_id,image_url,video_url,audio_url,thumbnail_url,thumbnail_asset_id,thumbnail_alt_text,thumbnail_credit_line,thumbnail_license_name,reporting_location_id,status,workflow_status,published_at,created_at&id=eq.${articleDetail[1]}&limit=1`,
+        `/rest/v1/articles?select=id,title,slug,excerpt,content,content_type,news_priority,reporting_sources,reporting_evidence,contact_status,contact_notes,author_disclosure,breaking_review_status,breaking_review_note,breaking_reviewed_at,breaking_expires_at,category_id,image_url,video_url,audio_url,thumbnail_url,thumbnail_asset_id,thumbnail_alt_text,thumbnail_credit_line,thumbnail_license_name,opinion_contributor_id,opinion_column_name,conflict_of_interest_disclosure,fact_sources,ai_use_disclosure,reporting_location_id,status,workflow_status,published_at,created_at,updated_at&id=eq.${articleDetail[1]}&limit=1`,
         { token }
       );
       if (!result.response.ok) {
@@ -6200,6 +6239,11 @@ async function adminRoute(request, response, requestUrl, session) {
           sendJson(response, 400, { error: headlineError });
           return;
         }
+        if (typeof body.expected_updated_at !== "string"
+            || !Number.isFinite(Date.parse(body.expected_updated_at))) {
+          sendJson(response, 400, { error: "Reload the story before saving so the latest version can be checked." });
+          return;
+        }
         const existing = await supabaseRequest(
           `/rest/v1/articles?select=reporting_location_id&id=eq.${articleItem[1]}&limit=1`,
           { token }
@@ -6241,7 +6285,8 @@ async function adminRoute(request, response, requestUrl, session) {
             article_opinion_column_name: body.opinion_column_name || "",
             article_conflict_disclosure: body.conflict_of_interest_disclosure || "",
             article_fact_sources: body.fact_sources || "",
-            article_ai_use_disclosure: body.ai_use_disclosure || ""
+            article_ai_use_disclosure: body.ai_use_disclosure || "",
+            expected_updated_at: body.expected_updated_at
           }
         });
         sendJson(response, result.response.status, result.response.ok
@@ -7504,6 +7549,11 @@ async function workspaceRoute(request, response, requestUrl, session) {
         sendJson(response, 400, { error: headlineError });
         return;
       }
+      if (typeof body.expected_updated_at !== "string"
+          || !Number.isFinite(Date.parse(body.expected_updated_at))) {
+        sendJson(response, 400, { error: "Reload the story before saving so the latest version can be checked." });
+        return;
+      }
 
       const opinionReviewMatch = requestUrl.pathname.match(/^\/api\/workspace\/articles\/(\d+)\/opinion-review$/);
       if (opinionReviewMatch && request.method === "POST") {
@@ -7557,7 +7607,8 @@ async function workspaceRoute(request, response, requestUrl, session) {
           article_opinion_column_name: body.opinion_column_name || "",
           article_conflict_disclosure: body.conflict_of_interest_disclosure || "",
           article_fact_sources: body.fact_sources || "",
-          article_ai_use_disclosure: body.ai_use_disclosure || ""
+          article_ai_use_disclosure: body.ai_use_disclosure || "",
+          expected_updated_at: body.expected_updated_at
         }
       });
       sendJson(response, result.response.status, result.response.ok

@@ -244,6 +244,44 @@ test("heartbeat does not query while a reminder check is in flight", async () =>
   await hub.stop();
 });
 
+test("listener queries are serialized on the dedicated database client", async () => {
+  const hub = new AdminNotificationHub({
+    connectionString: "postgresql://local/test",
+    logger: createLogger()
+  });
+  const queries = [];
+  let activeQueries = 0;
+  let maxActiveQueries = 0;
+  let finishFirstQuery;
+  const client = {
+    query(statement) {
+      queries.push(statement);
+      activeQueries += 1;
+      maxActiveQueries = Math.max(maxActiveQueries, activeQueries);
+      return new Promise((resolve) => {
+        const finish = () => {
+          activeQueries -= 1;
+          resolve({ rows: [] });
+        };
+        if (statement === "SELECT first") finishFirstQuery = finish;
+        else finish();
+      });
+    }
+  };
+
+  const firstQuery = hub.queryListener(client, "SELECT first");
+  const secondQuery = hub.queryListener(client, "SELECT second");
+  await Promise.resolve();
+
+  assert.deepEqual(queries, ["SELECT first"]);
+  finishFirstQuery();
+  await Promise.all([firstQuery, secondQuery]);
+
+  assert.deepEqual(queries, ["SELECT first", "SELECT second"]);
+  assert.equal(maxActiveQueries, 1);
+  await hub.stop();
+});
+
 test("expired reporter draft cleanup validates and logs deleted rows", async () => {
   const logger = createLogger();
   const hub = new AdminNotificationHub({

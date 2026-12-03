@@ -21,7 +21,7 @@ function getArgumentTypes(source, declaration) {
   }
   assert.notEqual(closingParen, -1, `Unclosed argument list: ${declaration}`);
   return source.slice(openingParen + 1, closingParen).split(",").map((argument) => {
-    const type = argument.match(/\b(bigint|text)\b/);
+    const type = argument.match(/\b(bigint|text|timestamptz)\b/);
     assert.ok(type, `Unsupported argument type: ${argument}`);
     return type[1];
   });
@@ -54,6 +54,29 @@ test("opinion update grants match the complete function signature", () => {
 
   assert.deepEqual(getArgumentTypes(migration, `revoke all on function ${functionName}`), signature);
   assert.deepEqual(getArgumentTypes(migration, `grant execute on function ${functionName}`), signature);
+});
+
+test("CMS story edits require the locked story version and expose the matching RPC grant", () => {
+  const migration = fs.readFileSync(
+    path.join(__dirname, "../supabase/migrations/0113_cms_edit_conflict_protection.sql"),
+    "utf8"
+  );
+  const previousMigration = fs.readFileSync(
+    path.join(__dirname, "../supabase/migrations/0091_opinion_governance_workflows.sql"),
+    "utf8"
+  );
+  const functionName = "public.chowk_workspace_update_opinion_story";
+  const signature = getArgumentTypes(migration, `create function ${functionName}`);
+
+  assert.deepEqual(
+    getArgumentTypes(migration, `drop function if exists ${functionName}`),
+    getArgumentTypes(previousMigration, `create or replace function ${functionName}`)
+  );
+  assert.deepEqual(getArgumentTypes(migration, `revoke all on function ${functionName}`), signature);
+  assert.deepEqual(getArgumentTypes(migration, `grant execute on function ${functionName}`), signature);
+  assert.match(migration, /for update;/);
+  assert.match(migration, /existing\.updated_at <> expected_updated_at/);
+  assert.match(migration, /using errcode = '40001'/);
 });
 
 test("opinion hardening migration defines review, conversion, publication guards, and profiles", () => {

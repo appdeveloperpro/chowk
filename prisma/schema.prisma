@@ -2157,8 +2157,10 @@ model reporter_application_drafts {
   user_id    String   @id @db.Uuid
   draft      Json
   updated_at DateTime @default(now()) @db.Timestamptz(6)
+  expires_at DateTime @default(dbgenerated("(now() + '90 days'::interval)")) @db.Timestamptz(6)
   profiles   profiles @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
+  @@index([expires_at], map: "reporter_application_drafts_expiry_idx")
   @@schema("public")
 }
 
@@ -2739,12 +2741,14 @@ model user_notifications {
   title      String
   message    String    @default("")
   action     String    @default("")
+  event_key  String?
   is_read    Boolean   @default(false)
   created_at DateTime  @default(now()) @db.Timestamptz(6)
   articles   articles? @relation(fields: [article_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   profiles   profiles  @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([user_id, is_read, created_at(sort: Desc)], map: "user_notifications_inbox_idx")
+  @@unique([user_id, event_key], map: "user_notifications_user_event_key_key")
   @@schema("public")
 }
 

@@ -50,7 +50,7 @@ test("new subscribers without an application restore the saved draft", () => {
 });
 
 test("remaining application documents upload concurrently with visible progress and a timeout", () => {
-  assert.match(reporterUi, /Promise\.allSettled\(documentTypes\.map/);
+  assert.match(reporterUi, /allSettledBatches\(documentTypes, 2/);
   assert.match(reporterUi, /Uploaded \$\{completedUploads\} of \$\{remainingUploads\} remaining documents/);
   assert.match(reporterUi, /90_000\)\)\.data/);
   assert.match(server, /AbortSignal\.timeout\(Math\.max\(apiTimeoutMs, 60_000\)\)/);

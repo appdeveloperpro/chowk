@@ -95,8 +95,8 @@ function reporterControlError(control) {
   const value = rawValue.trim();
   const personNameRules = personNameFields.get(control.name);
   if (personNameRules && rawValue) {
-    if (!/^\p{L}[\p{L}\p{M}]*(?: +\p{L}[\p{L}\p{M}]*)*$/u.test(value)) {
-      return "Use letters and spaces only.";
+    if (!/^\p{L}[\p{L}\p{M}]*(?:[ .'\u2019-][\p{L}\p{M}]+)*$/u.test(value)) {
+      return "Enter a name using letters; spaces, apostrophes, periods, and hyphens are allowed.";
     }
     if (value.length < personNameRules.minimum || value.length > personNameRules.maximum) {
       return `Enter between ${personNameRules.minimum} and ${personNameRules.maximum} characters.`;
@@ -204,12 +204,24 @@ function attachReporterLiveValidation(form) {
   });
 }
 
-async function request(path, method = "GET", body, timeoutMs = 0) {
+async function request(path, method = "GET", body, timeoutMs = 45_000) {
   const controller = timeoutMs > 0 ? new AbortController() : null;
   const timeout = controller
     ? setTimeout(() => controller.abort(), timeoutMs)
     : null;
+  const makeRequestError = (name, message) => {
+    const error = new Error(message);
+    error.name = name;
+    error.requestPath = path;
+    error.requestMethod = method;
+    return error;
+  };
+  const timeoutError = () => makeRequestError(
+    "RequestTimeoutError",
+    "The request timed out. The server may have completed this action; refresh your reporter desk before retrying."
+  );
   let response;
+  let result;
   try {
     response = await fetch(path, {
       method,
@@ -220,15 +232,32 @@ async function request(path, method = "GET", body, timeoutMs = 0) {
         body: JSON.stringify(body)
       })
     });
-  } catch (error) {
+  } catch {
+    if (timeout !== null) clearTimeout(timeout);
     if (controller?.signal.aborted) {
-      throw new Error("The document upload timed out. Check your connection and try again.");
+      throw timeoutError();
     }
-    throw error;
+    throw makeRequestError(
+      "RequestNetworkError",
+      "The network request failed. Check your connection and try again."
+    );
+  }
+  try {
+    result = await response.json();
+  } catch {
+    if (controller?.signal.aborted) {
+      throw timeoutError();
+    }
+    if (response.ok) {
+      throw makeRequestError(
+        "RequestResponseError",
+        "The server response could not be read. The action may have completed; refresh your reporter desk before retrying."
+      );
+    }
+    result = {};
   } finally {
     if (timeout !== null) clearTimeout(timeout);
   }
-  const result = await response.json().catch(() => ({}));
   if (response.status === 401) {
     window.location.replace("/auth?mode=login");
     throw new Error("Sign in to access your reporter account.");
@@ -497,6 +526,15 @@ function readFileAsBase64(file) {
   });
 }
 
+async function allSettledBatches(items, batchSize, operation) {
+  const results = [];
+  for (let offset = 0; offset < items.length; offset += batchSize) {
+    const batch = items.slice(offset, offset + batchSize);
+    results.push(...await Promise.allSettled(batch.map(operation)));
+  }
+  return results;
+}
+
 function renderApplicationForm(action, existing = null) {
   const resubmitting = action === "resubmit";
   if (resubmitting) {
@@ -657,7 +695,7 @@ function renderApplicationForm(action, existing = null) {
     profileStep.append(element("h3", "reporter-section-title reporter-field-full", "Permanent address"));
     const permanentAddressLine1 = addField(profileStep, "Building and street", "permanent_address_line1", "text", existing?.private_details?.permanent_address_line1, { minLength: 2, maxLength: 160, autocomplete: "address-line1" });
     highlightRequestedField("permanent_address_line1", permanentAddressLine1);
-    const permanentAddressLine2 = addField(profileStep, "Area or locality", "permanent_address_line2", "text", existing?.private_details?.permanent_address_line2, { minLength: 2, maxLength: 160, autocomplete: "address-line2" });
+    const permanentAddressLine2 = addField(profileStep, "Area or locality (optional)", "permanent_address_line2", "text", existing?.private_details?.permanent_address_line2, { required: false, minLength: 2, maxLength: 160, autocomplete: "address-line2" });
     highlightRequestedField("permanent_address_line2", permanentAddressLine2);
     const permanentAddressCity = addField(profileStep, "City, town or village", "permanent_address_city", "text", existing?.private_details?.permanent_address_city, { minLength: 2, maxLength: 100, autocomplete: "address-level2" });
     highlightRequestedField("permanent_address_city", permanentAddressCity);
@@ -1314,7 +1352,7 @@ function renderApplicationForm(action, existing = null) {
         if (remainingUploads) {
           showProgressMessage(`Uploading ${remainingUploads} remaining application document${remainingUploads === 1 ? "" : "s"}…`);
         }
-        const results = await Promise.allSettled(documentTypes.map(async (documentType) => {
+        const results = await allSettledBatches(documentTypes, 2, async (documentType) => {
           const file = applicationFiles.get(documentType);
           if (!file) {
             throw new Error(`Upload the required ${documentType.replaceAll("_", " ")} document.`);
@@ -1329,7 +1367,7 @@ function renderApplicationForm(action, existing = null) {
           completedUploads += 1;
           showProgressMessage(`Uploaded ${completedUploads} of ${remainingUploads} remaining documents…`);
           return uploaded;
-        }));
+        });
         uploadedDocuments.push(...results
           .filter((result) => result.status === "fulfilled")
           .map((result) => result.value));
@@ -1388,6 +1426,7 @@ function renderApplicationForm(action, existing = null) {
         showMessage(`Your reporter application was submitted, but its latest status could not be loaded: ${error.message}`);
         return;
       }
+      if (await reconcileReporterApplicationTimeout(error, resubmitting)) return;
       for (const document of newlyUploadedDocuments) {
         try {
           const cleanup = await request("/api/reporter/application-documents", "DELETE", {
@@ -1838,6 +1877,7 @@ function renderTargetedReporterResubmission(application) {
         showMessage(`Your requested updates were submitted, but the latest status could not be loaded: ${error.message}`);
         return;
       }
+      if (await reconcileReporterApplicationTimeout(error, true)) return;
       for (const document of uploadedDocuments) {
         try {
           const cleanup = await request("/api/reporter/application-documents", "DELETE", {
@@ -1908,7 +1948,61 @@ function renderReporterJobAgreement(application) {
   if (agreement.accepted) {
     panel.append(element("span", "reporter-status-pill active", `Accepted · v${agreement.version}`));
     panel.append(element("p", "reporter-card-copy", `Accepted on ${formatDate(agreement.accepted_at)}.`));
+    if (agreement.acceptance_id) {
+      const receipt = element("a", "reporter-button secondary", "Download accepted agreement copy");
+      receipt.href = `/api/reporter/staff-agreement/receipt?acceptance_id=${encodeURIComponent(agreement.acceptance_id)}`;
+      receipt.target = "_blank";
+      receipt.rel = "noopener noreferrer";
+      panel.append(receipt);
+    }
   } else {
+    if (agreement.name_edit_allowed) {
+      const nameCorrection = document.createElement("details");
+      nameCorrection.className = "reporter-review-note";
+      nameCorrection.append(element("summary", "", "Is the name on your account incorrect?"));
+      nameCorrection.append(element(
+        "p",
+        "reporter-card-copy",
+        "Update it before accepting. Your account name cannot be changed through this page after you accept the Reporter job agreement."
+      ));
+      const nameForm = element("form", "staff-agreement-form");
+      const correctedName = addField(
+        nameForm,
+        "Correct account name",
+        "full_name",
+        "text",
+        identity?.full_name || identity?.name || "",
+        { minLength: 2, maxLength: 120, autocomplete: "name" }
+      );
+      correctedName.required = true;
+      const saveName = element("button", "reporter-button secondary", "Save account name");
+      saveName.type = "submit";
+      nameForm.append(saveName);
+      nameForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        saveName.disabled = true;
+        try {
+          await request("/api/reporter/profile/name", "POST", {
+            full_name: correctedName.value.trim()
+          });
+          showMessage("Your account name was updated. Review the refreshed agreement before accepting.", true);
+          await loadReporterDesk();
+        } catch (error) {
+          showMessage(error.message);
+        } finally {
+          saveName.disabled = false;
+        }
+      });
+      nameCorrection.append(nameForm);
+      panel.append(nameCorrection);
+    } else {
+      panel.append(element(
+        "p",
+        "reporter-review-note",
+        "Your account name cannot be changed here because a Reporter job agreement was already accepted. Contact an administrator if it needs correction."
+      ));
+    }
+
     const form = element("form", "staff-agreement-form");
     const acceptance = element("label", "reporter-check");
     const checkbox = document.createElement("input");
@@ -1943,7 +2037,18 @@ function renderReporterJobAgreement(application) {
         showMessage("Your Reporter job agreement acceptance was recorded.", true);
         await loadReporterDesk();
       } catch (error) {
-        showMessage(error.message);
+        if (isAmbiguousRequestError(error)
+            && error.requestPath === "/api/reporter/staff-agreement/accept") {
+          const statusLoaded = await loadReporterDesk();
+          showMessage(statusLoaded && reporterJobAgreement?.accepted
+            ? "Your agreement acceptance was recorded and is shown below."
+            : "The acceptance status could not be confirmed. Refresh this page before trying again.");
+        } else if (/current published Reporter agreement|copy changed/i.test(error.message)) {
+          await loadReporterDesk();
+          showMessage("The agreement changed before acceptance. Review the refreshed copy below and accept it again.");
+        } else {
+          showMessage(error.message);
+        }
       } finally {
         submit.disabled = false;
       }
@@ -2121,6 +2226,41 @@ function renderStatus() {
         ));
       });
       statusPanel.append(element("h3", "", "Requested field updates"), requestList);
+    }
+    if (reporterData.notifications?.length || reporterData.notificationError) {
+      const updates = element("section", "reporter-review-note");
+      updates.append(element("h3", "", "Application updates"));
+      if (reporterData.notificationError) {
+        updates.append(element("p", "", `Notifications could not be loaded: ${reporterData.notificationError}`));
+      }
+      const updateList = element("ul", "reporter-review-request-list");
+      for (const notification of reporterData.notifications || []) {
+        const item = element("li", "");
+        item.append(
+          element("strong", "", notification.title),
+          element("span", "", ` ${notification.message}`),
+          element("small", "", ` ${formatDate(notification.created_at)}`)
+        );
+        if (!notification.is_read) {
+          const markRead = element("button", "reporter-button secondary", "Mark as read");
+          markRead.type = "button";
+          markRead.addEventListener("click", async () => {
+            markRead.disabled = true;
+            try {
+              await request(`/api/reporter/notifications/${notification.id}/read`, "POST", {});
+              notification.is_read = true;
+              markRead.remove();
+            } catch (error) {
+              showMessage(error.message);
+              markRead.disabled = false;
+            }
+          });
+          item.append(markRead);
+        }
+        updateList.append(item);
+      }
+      if (updateList.childElementCount) updates.append(updateList);
+      statusPanel.append(updates);
     }
     if (application.status === "approved") {
       statusPanel.append(element(
@@ -2325,8 +2465,9 @@ async function loadReporterDesk() {
         `Please check your connection and try again. ${error.message}`,
         retry
       );
+      return false;
     }
-    return;
+    return false;
   }
 
   identity = sessionResult.identity;
@@ -2339,18 +2480,25 @@ async function loadReporterDesk() {
     const draftRequest = identity.role === "subscriber"
       ? request("/api/reporter/application-draft")
       : Promise.resolve({ data: null });
-    const [optionResult, statusResult, agreementResult, draftResult] = await Promise.all([
+    const [optionResult, statusResult, agreementResult, draftResult, notificationResult] = await Promise.all([
       request("/api/reporter/options"),
       request("/api/reporter/status"),
       request("/api/reporter/staff-agreement").catch((error) => ({ error: error.message })),
-      draftRequest
+      draftRequest,
+      request("/api/reporter/notifications").catch((error) => ({ error: error.message }))
     ]);
     options = optionResult.data || {};
-    reporterData = { ...(statusResult.data || {}), draft: draftResult.data || null };
+    reporterData = {
+      ...(statusResult.data || {}),
+      draft: draftResult.data || null,
+      notifications: notificationResult.data || [],
+      notificationError: notificationResult.error || ""
+    };
     reporterJobAgreement = agreementResult.data?.agreement || null;
     reporterJobAgreementError = agreementResult.error || "";
     renderStatus();
     renderCredentials();
+    return true;
   } catch (error) {
     const missingDraftFunction = /chowk_reporter_get_application_draft|schema cache/i.test(error.message);
     const retry = element("button", "reporter-button", missingDraftFunction ? "Check again" : "Try again");
@@ -2364,6 +2512,24 @@ async function loadReporterDesk() {
       retry
     );
   }
+}
+
+async function reconcileReporterApplicationTimeout(error, resubmitting = false) {
+  if (!isAmbiguousRequestError(error)
+      || error.requestPath !== "/api/reporter/applications"
+      || error.requestMethod !== "POST") return false;
+  const statusLoaded = await loadReporterDesk();
+  const application = statusLoaded ? reporterData.application : null;
+  const updateConfirmed = application
+    && (!resubmitting || application.status !== "needs_information");
+  showMessage(updateConfirmed
+    ? "The request timed out, but the updated application is shown below. Do not submit it again."
+    : "The request timed out and its status could not be confirmed. Refresh your reporter desk before trying again.");
+  return true;
+}
+
+function isAmbiguousRequestError(error) {
+  return ["RequestTimeoutError", "RequestNetworkError", "RequestResponseError"].includes(error.name);
 }
 
 function renderReporterDeskFailure(title, description, action) {

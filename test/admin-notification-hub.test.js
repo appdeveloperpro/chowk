@@ -41,6 +41,12 @@ test("admin notification events are delivered only to the matching inbox", async
       if (statement === `LISTEN ${notificationChannel}` || statement === "SELECT 1") {
         return { rows: [] };
       }
+      if (statement === "SELECT public.chowk_cleanup_expired_reporter_application_drafts() AS deleted_count") {
+        return { rows: [{ deleted_count: 0 }] };
+      }
+      if (statement === "SELECT * FROM public.chow_claim_reporter_document_cleanup_jobs()") {
+        return { rows: [] };
+      }
       assert.equal(
         statement,
         "SELECT public.chowk_enqueue_stale_admin_notification_reminders() AS created_count"
@@ -235,5 +241,87 @@ test("heartbeat does not query while a reminder check is in flight", async () =>
     "SELECT public.chowk_enqueue_stale_admin_notification_reminders() AS created_count",
     "SELECT 1"
   ]);
+  await hub.stop();
+});
+
+test("expired reporter draft cleanup validates and logs deleted rows", async () => {
+  const logger = createLogger();
+  const hub = new AdminNotificationHub({
+    connectionString: "postgresql://local/test",
+    logger,
+    getStorageConfig: () => ({})
+  });
+  hub.connected = true;
+
+  await hub.runReporterDraftCleanup({
+    async query(statement) {
+      assert.equal(
+        statement,
+        "SELECT public.chowk_cleanup_expired_reporter_application_drafts() AS deleted_count"
+      );
+      return { rows: [{ deleted_count: 3 }] };
+    }
+  });
+
+  assert.ok(logger.entries.some(([level, message]) =>
+    level === "info" && message.includes("Deleted 3 expired reporter application draft(s)")
+  ));
+  await hub.stop();
+});
+
+test("expired reporter document cleanup records storage success and failure", async () => {
+  const logger = createLogger();
+  const ownerId = "9a7c7b9b-0b1c-4c7a-8e54-33c4bf940733";
+  const queries = [];
+  const requests = [];
+  const hub = new AdminNotificationHub({
+    connectionString: "postgresql://local/test",
+    logger,
+    getStorageConfig: () => ({
+      url: "https://supabase.example",
+      serviceRoleKey: "test-key"
+    }),
+    fetchStorageObject: async (url, options) => {
+      requests.push([url, options]);
+      return { ok: requests.length === 1, status: requests.length === 1 ? 200 : 503 };
+    }
+  });
+  hub.connected = true;
+
+  await hub.runReporterDraftCleanup({
+    async query(statement, values) {
+      queries.push([statement, values]);
+      if (statement === "SELECT public.chow_cleanup_expired_reporter_application_drafts() AS deleted_count") {
+        return { rows: [{ deleted_count: 1 }] };
+      }
+      if (statement === "SELECT * FROM public.chow_claim_reporter_document_cleanup_jobs()") {
+        return {
+          rows: [
+            {
+              cleanup_id: 1,
+              owner_user_id: ownerId,
+              storage_path: `applications/${ownerId}/aadhaar_front/11111111-1111-4111-8111-111111111111.pdf`
+            },
+            {
+              cleanup_id: 2,
+              owner_user_id: ownerId,
+              storage_path: `applications/${ownerId}/bank_proof/22222222-2222-4222-8222-222222222222.pdf`
+            }
+          ]
+        };
+      }
+      return { rows: [] };
+    }
+  });
+
+  assert.equal(requests.length, 2);
+  assert.match(requests[0][0], /aadhaar_front/);
+  assert.equal(requests[0][1].headers.Authorization, "Bearer test-key");
+  assert.ok(queries.some(([statement, values]) =>
+    statement.includes("SET status = $2") && values[1] === "completed"
+  ));
+  assert.ok(queries.some(([statement, values]) =>
+    statement.includes("SET status = $2") && values[1] === "failed"
+  ));
   await hub.stop();
 });

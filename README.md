@@ -778,10 +778,11 @@ and reminder checks are disabled.
 
 `.env` is ignored by Git. `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` must be
 set in Hostinger's private application environment before deployment.
-`SUPABASE_SERVICE_ROLE_KEY` is additionally required for staff invitations and
-permanent admin user deletion and must remain server-only. Do not commit `.env`,
-database passwords, service-role keys, or other secrets. Keep local development
-on the same project only while it is still empty or after confirming its data is
+`SUPABASE_SERVICE_ROLE_KEY` is additionally required for staff invitations,
+permanent admin user deletion, and scheduled cleanup of expired reporter
+application files; it must remain server-only. Do not commit `.env`, database
+passwords, service-role keys, or other secrets. Keep local development on the
+same project only while it is still empty or after confirming its data is
 backed up.
 
 Configure Hostinger to deploy the dedicated Chowk portal repository with
@@ -841,7 +842,14 @@ transition are established.
 Migration `0111_public_article_rls_helper_access.sql` must be applied through
 the existing migration workflow before anonymous article listings can use the
 Prisma connection; it restores the helper permission required by the existing
-published-article RLS policy.
+published-article RLS policy. Apply migration
+`0112_reporter_journey_reliability.sql` through that same workflow before
+deploying the reporter-workflow changes. It adds 90-day draft expiry,
+applicant status notifications, account-name correction safeguards, and
+queued cleanup for files from expired drafts. The scheduled file-cleanup
+worker also requires server-only `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY`; without them, draft records still expire but
+uploaded files remain queued until the credentials are configured.
 
 To compare against the live Supabase schema, copy `.env.prisma.example` to
 `.env.prisma` and set `DATABASE_URL` to the `chowk-news-prod` **Session pooler**

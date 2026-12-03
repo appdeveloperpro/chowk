@@ -8,6 +8,7 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 const QRCode = require("qrcode");
 const {
   createReporterAgreementPdf,
+  createReporterAgreementReceiptPdf,
   defaultReporterAgreementTemplate,
   normalizeReporterServiceAgreementTemplate,
   reporterAgreementTemplateFields,
@@ -19,6 +20,7 @@ const { decodeArticleReportProof, validateArticleReport } = require("./article-r
 const { AdminNotificationHub } = require("./admin-notification-hub");
 const { listActiveCategories } = require("./prisma-database");
 const { prismaPostgrestRequest, rememberVerifiedToken } = require("./prisma-postgrest");
+const { isReporterPersonName } = require("./reporter-validation");
 
 const host = process.env.HOST || "0.0.0.0";
 const port = Number(process.env.PORT) || 3000;
@@ -1762,10 +1764,6 @@ function reporterApplicationDetailsError(details, partial = false) {
     if (partial && !hasField(field)) return true;
     return validator(details[field]);
   };
-  const personName = (value, minimum, maximum) => typeof value === "string"
-    && value.trim().length >= minimum
-    && value.trim().length <= maximum
-    && /^\p{L}[\p{L}\p{M}]*(?: +\p{L}[\p{L}\p{M}]*)*$/u.test(value.trim());
 
   if (!validWhenRequired("mobile_number", (value) => typeof value === "string" && /^[0-9]{10}$/.test(value))) {
     return "Enter a primary mobile number using exactly 10 digits.";
@@ -1773,23 +1771,22 @@ function reporterApplicationDetailsError(details, partial = false) {
   if (!validWhenRequired("date_of_birth", isAdultOnReporterApplicationDate)) {
     return "Enter a valid date of birth. Applicants must be at least 18 years old.";
   }
-  if (!validWhenRequired("emergency_contact_name", (value) => personName(value, 2, 120))) {
-    return "Enter the emergency contact’s name using letters and spaces only.";
+  if (!validWhenRequired("emergency_contact_name", (value) => isReporterPersonName(value, 2, 120))) {
+    return "Enter a valid emergency contact name.";
   }
-  if (!validWhenRequired("emergency_contact_relationship", (value) => personName(value, 2, 80))) {
+  if (!validWhenRequired("emergency_contact_relationship", (value) => isReporterPersonName(value, 2, 80))) {
     return "Enter your relationship to the emergency contact.";
   }
   if (!validWhenRequired("emergency_contact_phone", (value) =>
     typeof value === "string" && /^[0-9]{10}$/.test(value))) {
     return "Enter the emergency contact’s mobile number using exactly 10 digits.";
   }
-  if (!validWhenRequired("father_first_name", (value) => personName(value, 1, 80))
-      || !validWhenRequired("father_last_name", (value) => personName(value, 1, 80))) {
-    return "Enter your father’s first and last name using letters and spaces only.";
+  if (!validWhenRequired("father_first_name", (value) => isReporterPersonName(value, 1, 80))
+      || !validWhenRequired("father_last_name", (value) => isReporterPersonName(value, 1, 80))) {
+    return "Enter valid first and last names.";
   }
   for (const [field, label, maximum] of [
     ["permanent_address_line1", "building and street", 160],
-    ["permanent_address_line2", "area or locality", 160],
     ["permanent_address_city", "city, town or village", 100],
     ["permanent_address_district", "district", 100],
     ["permanent_address_state", "state", 100]
@@ -1797,6 +1794,14 @@ function reporterApplicationDetailsError(details, partial = false) {
     if (!validWhenRequired(field, (value) => typeof value === "string"
         && value.trim().length >= 2 && value.trim().length <= maximum)) {
       return `Enter your permanent address ${label}.`;
+    }
+    const addressLine2 = details.permanent_address_line2;
+    if ((partial && hasField("permanent_address_line2") || !partial)
+        && typeof addressLine2 !== "string"
+        || typeof addressLine2 === "string"
+          && addressLine2.trim() !== ""
+          && (addressLine2.trim().length < 2 || addressLine2.trim().length > 160)) {
+      return "Enter a valid area or locality, or leave it blank.";
     }
   }
   if (!validWhenRequired("permanent_address_postal_code", (value) =>
@@ -1810,8 +1815,8 @@ function reporterApplicationDetailsError(details, partial = false) {
   })) {
     return "Enter your relevant experience in years (0 to 80).";
   }
-  if (!validWhenRequired("bank_account_holder", (value) => personName(value, 2, 120))) {
-    return "Enter the bank account holder’s name using letters and spaces only.";
+  if (!validWhenRequired("bank_account_holder", (value) => isReporterPersonName(value, 2, 120))) {
+    return "Enter a valid bank account holder name.";
   }
   return "";
 }
@@ -5417,7 +5422,7 @@ async function adminRoute(request, response, requestUrl, session) {
         return;
       }
       const item = itemResult.payload?.[0];
-      if (!item || item.status === "completed") {
+      if (!item || !["pending", "failed"].includes(item.status)) {
         sendJson(response, 404, { error: "This document cleanup task is no longer pending." });
         return;
       }
@@ -7998,6 +8003,64 @@ const server = http.createServer((request, response) => {
       }
       void (async () => {
         try {
+          if (requestUrl.pathname === "/api/reporter/profile/name" && request.method === "POST") {
+            const body = await readJsonBody(request, 16 * 1024);
+            if (!isReporterPersonName(body.full_name, 2, 120)) {
+              sendJson(response, 400, {
+                error: "Enter a valid name between 2 and 120 characters."
+              });
+              return;
+            }
+            const updated = await supabaseRequest("/rest/v1/rpc/chowk_reporter_update_own_name", {
+              method: "POST",
+              token: session.token,
+              body: { target_name: body.full_name.trim() }
+            });
+            sendJson(response, updated.response.status, updated.response.ok
+              ? { success: true }
+              : { error: apiErrorMessage(updated.payload, "Your account name could not be updated.") });
+            return;
+          }
+          if (requestUrl.pathname === "/api/reporter/notifications" && request.method === "GET") {
+            const notifications = await supabaseRequest(
+              `/rest/v1/user_notifications?select=id,title,message,action,is_read,created_at&user_id=eq.${encodeURIComponent(session.identity.id)}&action=eq.%2Freporter&order=created_at.desc&limit=20`,
+              { token: session.token }
+            );
+            sendJson(response, notifications.response.status, notifications.response.ok
+              ? { success: true, data: notifications.payload || [] }
+              : { error: apiErrorMessage(notifications.payload, "Application updates could not be loaded.") });
+            return;
+          }
+          const reporterNotificationRead = requestUrl.pathname.match(/^\/api\/reporter\/notifications\/(\d+)\/read$/);
+          if (reporterNotificationRead && request.method === "POST") {
+            const notificationId = Number(reporterNotificationRead[1]);
+            if (!Number.isSafeInteger(notificationId) || notificationId < 1) {
+              sendJson(response, 400, { error: "Choose a valid application update." });
+              return;
+            }
+            await readJsonBody(request, 16 * 1024);
+            const marked = await supabaseRequest(
+              `/rest/v1/user_notifications?id=eq.${notificationId}&user_id=eq.${encodeURIComponent(session.identity.id)}&action=eq.%2Freporter`,
+              {
+                method: "PATCH",
+                token: session.token,
+                body: { is_read: true },
+                prefer: "return=representation"
+              }
+            );
+            if (!marked.response.ok) {
+              sendJson(response, marked.response.status, {
+                error: apiErrorMessage(marked.payload, "The application update could not be marked as read.")
+              });
+              return;
+            }
+            if (!marked.payload?.length) {
+              sendJson(response, 404, { error: "The application update could not be found." });
+              return;
+            }
+            sendJson(response, 200, { success: true });
+            return;
+          }
           if (requestUrl.pathname === "/api/reporter/application-draft") {
             if (session.identity.role !== "subscriber") {
               sendJson(response, 403, { error: "Only subscriber accounts can save a reporter application draft." });
@@ -8507,6 +8570,9 @@ const server = http.createServer((request, response) => {
                     resolved_content: resolvedContent,
                     rendered_sha256: renderedSha256,
                     accepted: Boolean(acceptance),
+                    acceptance_id: acceptance?.id || null,
+                    name_edit_allowed: session.identity.role === "subscriber"
+                      && !(acceptanceResult.payload || []).length,
                     accepted_at: acceptance?.accepted_at || null
                   }
                 }
@@ -8514,6 +8580,47 @@ const server = http.createServer((request, response) => {
             } catch (error) {
               sendJson(response, 409, { error: error.message });
             }
+            return;
+          }
+          if (requestUrl.pathname === "/api/reporter/staff-agreement/receipt" && request.method === "GET") {
+            const acceptanceId = requestUrl.searchParams.get("acceptance_id");
+            if (!acceptanceId || !/^[1-9]\d*$/.test(acceptanceId)) {
+              sendJson(response, 400, { error: "Choose a valid accepted agreement record." });
+              return;
+            }
+            const accepted = await supabaseRequest(
+              `/rest/v1/staff_role_agreement_acceptances?select=id,agreement_version,rendered_content,rendered_sha256,signer_name,accepted_at&user_id=eq.${encodeURIComponent(session.identity.id)}&role=eq.reporter&id=eq.${encodeURIComponent(acceptanceId)}&limit=1`,
+              { token: session.token }
+            );
+            if (!accepted.response.ok) {
+              sendJson(response, accepted.response.status, {
+                error: apiErrorMessage(accepted.payload, "The accepted Reporter agreement could not be loaded.")
+              });
+              return;
+            }
+            const acceptance = accepted.payload?.[0];
+            if (!acceptance) {
+              sendJson(response, 404, { error: "No accepted Reporter agreement was found for this account." });
+              return;
+            }
+            const acceptedAt = new Intl.DateTimeFormat("en-IN", {
+              dateStyle: "long",
+              timeStyle: "long",
+              timeZone: "Asia/Kolkata"
+            }).format(new Date(acceptance.accepted_at));
+            const pdf = await createReporterAgreementReceiptPdf({
+              renderedContent: acceptance.rendered_content,
+              version: acceptance.agreement_version,
+              signerName: acceptance.signer_name,
+              acceptedAt,
+              renderedSha256: acceptance.rendered_sha256
+            });
+            sendPdf(
+              response,
+              pdf,
+              `reporter-job-agreement-${acceptance.agreement_version}-receipt.pdf`,
+              true
+            );
             return;
           }
           if (requestUrl.pathname === "/api/reporter/staff-agreement/accept" && request.method === "POST") {

@@ -216,8 +216,71 @@ function createReporterAgreementPdf(template, data, { preview = false, allowedTo
   return output;
 }
 
+function createReporterAgreementReceiptPdf({
+  renderedContent,
+  version,
+  signerName,
+  acceptedAt,
+  renderedSha256
+}) {
+  if (typeof renderedContent !== "string" || renderedContent.length > 200000
+      || typeof version !== "string" || version.length > 80
+      || typeof signerName !== "string" || signerName.length > 120
+      || typeof acceptedAt !== "string" || typeof renderedSha256 !== "string"
+      || !/^[a-f0-9]{64}$/i.test(renderedSha256)) {
+    throw new Error("The accepted Reporter agreement record is incomplete.");
+  }
+  const document = new PDFDocument({
+    size: "A4",
+    margins: { top: 54, bottom: 54, left: 58, right: 58 },
+    info: {
+      Title: `Accepted Reporter Job Agreement ${version}`,
+      Author: "CHOWK NEWS"
+    }
+  });
+  const chunks = [];
+  const output = new Promise((resolve, reject) => {
+    document.on("data", (chunk) => chunks.push(chunk));
+    document.on("end", () => resolve(Buffer.concat(chunks)));
+    document.on("error", reject);
+  });
+  document.registerFont("AgreementLatin", latinFont);
+  document.registerFont("AgreementDevanagari", devanagariFont);
+  document.registerFont("AgreementLatinBold", latinBoldFont);
+  document.registerFont("AgreementDevanagariBold", devanagariBoldFont);
+  document.fontSize(17).fillColor("#172033");
+  addMixedScriptText(document, "Accepted Reporter Job Agreement", true);
+  document.text("", { lineGap: 2 });
+  document.fontSize(9.5);
+  for (const [label, value] of [
+    ["Version", version],
+    ["Accepted by", signerName],
+    ["Accepted at", acceptedAt],
+    ["Acceptance method", "In-app acknowledgment; not a certified electronic signature."],
+    ["Personalized agreement SHA-256", renderedSha256]
+  ]) {
+    addMixedScriptText(document, `${label}: ${value}`);
+    document.text("", { lineGap: 1 });
+  }
+  document.moveDown(0.7);
+  renderedContent.split(/\r?\n/).forEach((line, index) => {
+    if (!line) {
+      document.moveDown(0.45);
+      return;
+    }
+    const heading = index === 0
+      || /^(Background|Schedule [A-Z]|Signatures|(?:\d+(?:\.\d+)*\.?)\s+[A-Z])/.test(line);
+    document.fontSize(heading ? 11 : 9.5).fillColor("#172033");
+    addMixedScriptText(document, line, heading);
+    document.text("", { lineGap: heading ? 2 : 1 });
+  });
+  document.end();
+  return output;
+}
+
 module.exports = {
   createReporterAgreementPdf,
+  createReporterAgreementReceiptPdf,
   defaultReporterAgreementTemplate,
   normalizeReporterServiceAgreementTemplate,
   reporterAgreementTemplateFields: [...tokenValues]

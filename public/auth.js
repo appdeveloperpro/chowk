@@ -198,6 +198,11 @@ form.elements.confirmPassword.addEventListener("input", () => {
   window.ChowkInlineFeedback?.clearField(form.elements.confirmPassword);
 });
 
+form.elements.password.addEventListener("input", () => {
+  form.elements.confirmPassword.setCustomValidity("");
+  window.ChowkInlineFeedback?.clearField(form.elements.confirmPassword);
+});
+
 setMode(mode);
 if (emailConfirmed) {
   showAuthMessage("आपके ईमेल की पुष्टि हो गई है। अब लॉगिन करें।", true);

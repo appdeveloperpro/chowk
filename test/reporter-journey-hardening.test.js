@@ -1,0 +1,93 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const { createReporterAgreementReceiptPdf } = require("../src/reporter-agreement");
+const { isReporterPersonName } = require("../src/reporter-validation");
+
+const read = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
+const auth = read("../public/auth.js");
+const reporter = read("../public/reporter.js");
+const reporterPage = read("../public/reporter.html");
+const server = read("../src/server.js");
+const migration = read("../supabase/migrations/0112_reporter_journey_reliability.sql");
+const reporterSchema = read("../supabase/migrations/0038_reporter_parent_and_permanent_address.sql");
+
+test("editing either password clears stale confirmation validity", () => {
+  assert.match(auth, /form\.elements\.password\.addEventListener\("input", \(\) => \{\s*form\.elements\.confirmPassword\.setCustomValidity\(""\)/);
+});
+
+test("reporter names accept common punctuation without accepting punctuation-only values", () => {
+  assert.equal(isReporterPersonName("O'Connor", 2, 120), true);
+  assert.equal(isReporterPersonName("Anne-Marie", 2, 120), true);
+  assert.equal(isReporterPersonName("D’Silva", 2, 120), true);
+  assert.equal(isReporterPersonName("--", 2, 120), false);
+});
+
+test("permanent address line two is optional in the UI and server validation", () => {
+  assert.match(reporter, /"permanent_address_line2"[\s\S]{0,180}\{ required: false/);
+  assert.match(server, /Enter a valid area or locality, or leave it blank\./);
+  assert.match(reporterSchema, /length\(trim\(coalesce\(private_details ->> 'permanent_address_line2', ''\)\)\) > 160/);
+});
+
+test("ambiguous submissions reconcile application state without deleting their documents", () => {
+  assert.match(reporter, /async function request\(path, method = "GET", body, timeoutMs = 45_000\)/);
+  assert.match(reporter, /RequestNetworkError/);
+  assert.match(reporter, /RequestResponseError/);
+  assert.match(reporter, /async function reconcileReporterApplicationTimeout\(error, resubmitting = false\)[\s\S]*?error\.requestPath !== "\/api\/reporter\/applications"[\s\S]*?error\.requestMethod !== "POST"[\s\S]*?loadReporterDesk\(\)/);
+  assert.match(reporter, /The server may have completed this action/);
+});
+
+test("reporter status notifications are scoped, readable and idempotent", () => {
+  assert.match(migration, /after update of status on public\.reporter_applications/);
+  assert.match(migration, /on conflict \(user_id, event_key\) do nothing/);
+  assert.match(server, /user_id=eq\.\$\{encodeURIComponent\(session\.identity\.id\)\}[\s\S]{0,180}action=eq\.%2Freporter/);
+  assert.match(reporter, /\/api\/reporter\/notifications\/\$\{notification\.id\}\/read/);
+});
+
+test("drafts expire after 90 days and have a scheduled cleanup function", () => {
+  assert.match(migration, /interval '90 days'/);
+  assert.match(migration, /chowk_cleanup_expired_reporter_application_drafts/);
+  assert.match(reporterPage, /expire 90 days after your last save/);
+});
+
+test("expired draft cleanup cannot delete documents being submitted", () => {
+  const protection = migration.match(
+    /create or replace function public\.chowk_protect_reporter_application_document_cleanup\(\)[\s\S]*?\$\$;/
+  )?.[0];
+  assert.ok(protection);
+  assert.match(migration, /order by expires_at, user_id/);
+  assert.match(protection, /pg_advisory_xact_lock\([\s\S]*?new\.user_id::text/);
+  assert.match(protection, /cleanup\.storage_path = new\.storage_path/);
+  assert.match(protection, /cleanup\.status in \('pending', 'failed', 'processing'\)/);
+  assert.match(migration, /before insert on public\.reporter_application_documents/);
+});
+
+test("name correction is guarded by subscriber and agreement acceptance state", () => {
+  assert.match(migration, /chowk_reporter_update_own_name/);
+  assert.match(migration, /current_role <> 'subscriber'/);
+  assert.match(migration, /The account name cannot be changed after accepting a Reporter job agreement/);
+  assert.match(reporter, /\/api\/reporter\/profile\/name/);
+});
+
+test("accepted agreement receipt PDF includes the recorded personalized copy", async () => {
+  const pdf = await createReporterAgreementReceiptPdf({
+    renderedContent: "Reporter Job Agreement\n\n1. Terms of engagement.",
+    version: "v1",
+    signerName: "A. Reporter",
+    acceptedAt: "December 3, 2026 at 2:30:00 pm IST",
+    renderedSha256: "a".repeat(64)
+  });
+  assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+  assert.match(server, /staff-agreement\/receipt/);
+  assert.match(reporter, /Download accepted agreement copy/);
+});
+
+test("reporter page language matches its English application content", () => {
+  assert.match(reporterPage, /<html lang="en">/);
+});
+
+test("remaining document uploads are capped at two concurrent requests", () => {
+  assert.match(reporter, /async function allSettledBatches\(items, batchSize, operation\)/);
+  assert.match(reporter, /allSettledBatches\(documentTypes, 2/);
+});

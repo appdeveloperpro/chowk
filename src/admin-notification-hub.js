@@ -2,15 +2,23 @@ const { Client } = require("pg");
 
 const notificationChannel = "chowk_admin_notifications";
 const reminderIntervalMs = 5 * 60_000;
+const reporterDraftCleanupIntervalMs = 24 * 60 * 60_000;
 
 class AdminNotificationHub {
   constructor({
     connectionString = process.env.DATABASE_URL,
     createClient = (options) => new Client(options),
+    getStorageConfig = () => ({
+      url: process.env.SUPABASE_URL?.trim().replace(/\/+$/, ""),
+      serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+    }),
+    fetchStorageObject = (...args) => fetch(...args),
     logger = console
   } = {}) {
     this.connectionString = connectionString;
     this.createClient = createClient;
+    this.getStorageConfig = getStorageConfig;
+    this.fetchStorageObject = fetchStorageObject;
     this.logger = logger;
     this.listener = null;
     this.connected = false;
@@ -19,6 +27,8 @@ class AdminNotificationHub {
     this.retryTimer = null;
     this.heartbeatTimer = null;
     this.reminderTimer = null;
+    this.reporterDraftCleanupTimer = null;
+    this.reporterDraftCleanupInFlight = false;
     this.lastConnectedAt = null;
     this.lastDisconnectedAt = null;
     this.listenerQueryInFlight = null;
@@ -120,6 +130,12 @@ class AdminNotificationHub {
         void this.runReminderCheck(client);
       }, reminderIntervalMs);
       this.reminderTimer.unref();
+      this.reporterDraftCleanupTimer = setInterval(() => {
+        void this.runReporterDraftCleanup(client);
+      }, reporterDraftCleanupIntervalMs);
+      this.reporterDraftCleanupTimer.unref();
+      await this.runReporterDraftCleanup(client);
+      if (this.stopped || this.listener !== client) return;
       void this.runReminderCheck(client);
       this.logger.info("Admin notification realtime listener connected.");
     } catch (error) {
@@ -136,6 +152,8 @@ class AdminNotificationHub {
     this.heartbeatTimer = null;
     if (this.reminderTimer) clearInterval(this.reminderTimer);
     this.reminderTimer = null;
+    if (this.reporterDraftCleanupTimer) clearInterval(this.reporterDraftCleanupTimer);
+    this.reporterDraftCleanupTimer = null;
     if (error) this.logger.error("Admin notification realtime listener disconnected:", error.message);
     Promise.resolve()
       .then(() => client.end())
@@ -185,6 +203,111 @@ class AdminNotificationHub {
     } catch (error) {
       this.handleDisconnect(client, error);
     } finally {
+      if (this.listenerQueryInFlight === client) this.listenerQueryInFlight = null;
+    }
+  }
+
+  async runReporterDraftCleanup(client = this.listener) {
+    if (!client || !this.connected || this.reporterDraftCleanupInFlight
+        || this.listenerQueryInFlight === client) return;
+    this.reporterDraftCleanupInFlight = true;
+    this.listenerQueryInFlight = client;
+    try {
+      const result = await client.query(
+        "SELECT public.chowk_cleanup_expired_reporter_application_drafts() AS deleted_count"
+      );
+      const deletedCount = Number(result.rows?.[0]?.deleted_count ?? 0);
+      if (!Number.isSafeInteger(deletedCount) || deletedCount < 0) {
+        throw new Error("The reporter draft cleanup returned an invalid count.");
+      }
+      if (deletedCount) {
+        this.logger.info(`Deleted ${deletedCount} expired reporter application draft(s).`);
+      }
+      const { url: supabaseUrl, serviceRoleKey } = this.getStorageConfig();
+      if (!supabaseUrl || !serviceRoleKey) {
+        this.logger.warn("Reporter document cleanup is queued until SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are configured.");
+        return;
+      }
+      let parsedSupabaseUrl;
+      try {
+        parsedSupabaseUrl = new URL(supabaseUrl);
+      } catch {
+        this.logger.error("Reporter document cleanup is disabled because SUPABASE_URL is invalid.");
+        return;
+      }
+      const isLocal = ["localhost", "127.0.0.1", "[::1]"].includes(parsedSupabaseUrl.hostname);
+      if (parsedSupabaseUrl.protocol !== "https:" && !isLocal) {
+        this.logger.error("Reporter document cleanup is disabled because SUPABASE_URL must use HTTPS.");
+        return;
+      }
+      const tasks = await client.query(
+        "SELECT * FROM public.chow_claim_reporter_document_cleanup_jobs()"
+      );
+      for (const task of tasks.rows || []) {
+        let cleanupError = "";
+        const pathPattern = new RegExp(
+          `^applications/${task.owner_user_id}/(profile_photo|masked_aadhaar|aadhaar_front|aadhaar_back|pan_card|bank_proof)/[0-9a-f-]{36}\\.(jpg|png|pdf)$`,
+          "i"
+        );
+        if (typeof task.owner_user_id !== "string"
+            || !/^[0-9a-f-]{36}$/i.test(task.owner_user_id)
+            || typeof task.storage_path !== "string"
+            || !pathPattern.test(task.storage_path)) {
+          cleanupError = "The queued reporter document reference is invalid.";
+        } else {
+          try {
+            const objectPath = task.storage_path.split("/").map(encodeURIComponent).join("/");
+            const response = await this.fetchStorageObject(
+              `${supabaseUrl}/storage/v1/object/chowk-reporter-applications/${objectPath}`,
+              {
+                method: "DELETE",
+                headers: {
+                  apikey: serviceRoleKey,
+                  Authorization: `Bearer ${serviceRoleKey}`
+                },
+                signal: AbortSignal.timeout(20_000),
+                cache: "no-store"
+              }
+            );
+            if (!response.ok && response.status !== 404) {
+              cleanupError = `Storage returned HTTP ${response.status}.`;
+            }
+          } catch (error) {
+            cleanupError = error.message || "Storage deletion failed.";
+          }
+        }
+        try {
+          await client.query(
+            `UPDATE public.reporter_application_document_cleanup
+             SET status = $2,
+                 last_error = $3,
+                 updated_at = now(),
+                 completed_at = CASE WHEN $2 = 'completed' THEN now() ELSE NULL END
+             WHERE id = $1 AND status = 'processing'`,
+            [
+              task.cleanup_id,
+              cleanupError ? "failed" : "completed",
+              cleanupError.slice(0, 500)
+            ]
+          );
+        } catch (error) {
+          this.logger.error(
+            `Could not record reporter document cleanup task ${task.cleanup_id}:`,
+            error.message
+          );
+          continue;
+        }
+        if (cleanupError) {
+          this.logger.error(
+            `Reporter document cleanup task ${task.cleanup_id} failed; it will retry:`,
+            cleanupError
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.error("Expired reporter draft cleanup failed; it will retry:", error.message);
+    } finally {
+      this.reporterDraftCleanupInFlight = false;
       if (this.listenerQueryInFlight === client) this.listenerQueryInFlight = null;
     }
   }
@@ -271,6 +394,8 @@ class AdminNotificationHub {
     this.heartbeatTimer = null;
     if (this.reminderTimer) clearInterval(this.reminderTimer);
     this.reminderTimer = null;
+    if (this.reporterDraftCleanupTimer) clearInterval(this.reporterDraftCleanupTimer);
+    this.reporterDraftCleanupTimer = null;
     const client = this.listener;
     this.listener = null;
     this.connected = false;

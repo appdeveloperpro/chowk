@@ -21,6 +21,7 @@ class AdminNotificationHub {
     this.reminderTimer = null;
     this.lastConnectedAt = null;
     this.lastDisconnectedAt = null;
+    this.listenerQueryInFlight = null;
     this.reminderRunInFlight = false;
     this.reminderHealth = {
       lastAttemptAt: null,
@@ -112,9 +113,7 @@ class AdminNotificationHub {
       this.lastConnectedAt = new Date().toISOString();
       this.retryDelay = 1000;
       this.heartbeatTimer = setInterval(() => {
-        Promise.resolve()
-          .then(() => client.query("SELECT 1"))
-          .catch((error) => this.handleDisconnect(client, error));
+        void this.runHeartbeatCheck(client);
       }, 30_000);
       this.heartbeatTimer.unref();
       this.reminderTimer = setInterval(() => {
@@ -147,8 +146,11 @@ class AdminNotificationHub {
   }
 
   async runReminderCheck(client = this.listener) {
-    if (!client || !this.connected || this.reminderRunInFlight) return;
+    if (!client || !this.connected
+        || this.reminderRunInFlight
+        || this.listenerQueryInFlight === client) return;
     this.reminderRunInFlight = true;
+    this.listenerQueryInFlight = client;
     this.reminderHealth.lastAttemptAt = new Date().toISOString();
     try {
       const result = await client.query(
@@ -171,6 +173,19 @@ class AdminNotificationHub {
       this.logger.error("Stale admin review reminder check failed; it will retry:", error.message);
     } finally {
       this.reminderRunInFlight = false;
+      if (this.listenerQueryInFlight === client) this.listenerQueryInFlight = null;
+    }
+  }
+
+  async runHeartbeatCheck(client = this.listener) {
+    if (!client || !this.connected || this.listenerQueryInFlight === client) return;
+    this.listenerQueryInFlight = client;
+    try {
+      await client.query("SELECT 1");
+    } catch (error) {
+      this.handleDisconnect(client, error);
+    } finally {
+      if (this.listenerQueryInFlight === client) this.listenerQueryInFlight = null;
     }
   }
 

@@ -203,3 +203,37 @@ test("stale reminder worker health reports success and retryable failure", async
   ));
   await hub.stop();
 });
+
+test("heartbeat does not query while a reminder check is in flight", async () => {
+  const hub = new AdminNotificationHub({
+    connectionString: "postgresql://local/test",
+    logger: createLogger()
+  });
+  const queryCalls = [];
+  let finishReminderCheck;
+  const client = {
+    query(statement) {
+      queryCalls.push(statement);
+      if (statement === "SELECT 1") return Promise.resolve({ rows: [] });
+      return new Promise((resolve) => {
+        finishReminderCheck = () => resolve({ rows: [{ created_count: 0 }] });
+      });
+    },
+    async end() {}
+  };
+  hub.connected = true;
+  hub.listener = client;
+
+  const reminderCheck = hub.runReminderCheck(client);
+  await hub.runHeartbeatCheck(client);
+  assert.equal(queryCalls.length, 1);
+
+  finishReminderCheck();
+  await reminderCheck;
+  await hub.runHeartbeatCheck(client);
+  assert.deepEqual(queryCalls, [
+    "SELECT public.chowk_enqueue_stale_admin_notification_reminders() AS created_count",
+    "SELECT 1"
+  ]);
+  await hub.stop();
+});

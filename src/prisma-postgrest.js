@@ -551,6 +551,7 @@ async function functionMetadata(transaction, functionName) {
        p.pronargdefaults AS default_count,
        p.proretset AS returns_set,
        p.prorettype = 'record'::regtype AS returns_record,
+       p.prorettype = 'void'::regtype AS returns_void,
        return_type.typtype::text AS return_type_kind
      FROM pg_proc p
      JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -622,7 +623,9 @@ async function executeRpcRequest(transaction, functionName, body) {
   }
   const invocation = `public.${quotedIdentifier(functionName)}(${namedArguments.join(", ")})`;
   let query;
-  if (metadata.returns_set && (metadata.returns_record || metadata.return_type_kind === "c")) {
+  if (metadata.returns_void) {
+    query = `SELECT (${invocation}) IS NULL AS value`;
+  } else if (metadata.returns_set && (metadata.returns_record || metadata.return_type_kind === "c")) {
     query = `SELECT * FROM ${invocation}`;
   } else if (metadata.returns_set) {
     query = `SELECT result.value FROM ${invocation} AS result(value)`;
@@ -630,6 +633,7 @@ async function executeRpcRequest(transaction, functionName, body) {
     query = `SELECT ${invocation} AS value`;
   }
   const rows = await transaction.$queryRawUnsafe(query, ...parameters);
+  if (metadata.returns_void) return null;
   if (metadata.returns_set) {
     if (metadata.returns_record || metadata.return_type_kind === "c") {
       return rows.map((row) => serializeValue(row));

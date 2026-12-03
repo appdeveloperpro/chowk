@@ -41,6 +41,38 @@ test("Prisma RPC serializes JSONB arrays before binding them", async () => {
   assert.match(calls[0].statement, /"requested_fields" => \$1::jsonb/);
 });
 
+test("Prisma RPC handles void functions without selecting an unsupported void result", async () => {
+  const calls = [];
+  const transaction = {
+    async $queryRawUnsafe(statement) {
+      if (statement.includes("FROM pg_proc")) {
+        return [{
+          argument_names: ["target_application"],
+          argument_modes: ["i"],
+          argument_types: ["bigint"],
+          default_count: 0,
+          returns_set: false,
+          returns_record: false,
+          returns_void: true,
+          return_type_kind: "p"
+        }];
+      }
+      calls.push(statement);
+      return [{ value: false }];
+    }
+  };
+
+  const result = await executeRpcRequest(
+    transaction,
+    "chowk_admin_review_reporter_application_scoped",
+    { target_application: 42 }
+  );
+
+  assert.equal(result, null);
+  assert.match(calls[0], /SELECT \(public\."chowk_admin_review_reporter_application_scoped"\(/);
+  assert.match(calls[0], /\) IS NULL AS value$/);
+});
+
 test("Prisma table queries preserve aliased relation selections and nested filters", () => {
   const url = new URL(
     "https://local.test/rest/v1/articles?select=id,article_type:article_types(name,key),category:categories(name,slug),author:profiles!articles_author_id_fkey(full_name,email)&status=eq.published&or=(author_id.eq.00000000-0000-0000-0000-000000000001,workflow_status.in.(editor_review,scheduled))&order=published_at.desc.nullslast&limit=5"

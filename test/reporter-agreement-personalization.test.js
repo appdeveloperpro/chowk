@@ -7,6 +7,8 @@ const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8")
 const adminDashboard = read("public/admin-dashboard.js");
 const server = read("src/server.js");
 const migration = read("supabase/migrations/0113_reporter_job_agreement_personalization.sql");
+const reporterJobAgreementTemplate = read("src/reporter-job-agreement-template.txt");
+const completionMigration = read("supabase/migrations/0114_reporter_job_agreement_completion.sql");
 
 test("reporter experience displays numeric values without rendering object objects", () => {
   const definition = adminDashboard.match(
@@ -29,7 +31,57 @@ test("reporter job agreement drafts reuse saved wording when no version is publi
     /published \|\| versions\.find\(\(version\) => version\.status === "draft"\) \|\| versions\[0\]/
   );
   assert.match(adminDashboard, /Starting from saved \$\{templateSource\.status\} version/);
-  assert.match(adminDashboard, /No saved wording exists for this role yet/);
+  assert.match(server, /default_template_content: role === "reporter"\s*\?\s*reporterJobAgreementDefaultTemplate/);
+  assert.match(adminDashboard, /agreement\.default_template_content \|\| ""/);
+  assert.match(adminDashboard, /content\.value = templateSource\?\.template_content \|\| defaultTemplate/);
+});
+
+test("Reporter job agreement starter preserves the PDF wording and guards unresolved draft fields", () => {
+  assert.match(reporterJobAgreementTemplate, /Reporter Engagement Agreement/);
+  assert.match(reporterJobAgreementTemplate, /20\.7 This Agreement shall be stamped/);
+  assert.match(reporterJobAgreementTemplate, /Schedule C – Reporter’s declaration/);
+  assert.match(reporterJobAgreementTemplate, /\{\{staff\.full_name\}\}/);
+  assert.match(reporterJobAgreementTemplate, /\{\{staff\.email\}\}/);
+  assert.match(reporterJobAgreementTemplate, /\{\{staff\.phone\}\}/);
+  assert.match(reporterJobAgreementTemplate, /\{\{staff\.address\}\}/);
+  assert.match(reporterJobAgreementTemplate, /\[ID type\].*\[last 4 digits\]/);
+  assert.match(completionMigration, /Obtain legal review and remove the source draft notice before publishing/);
+  assert.match(completionMigration, /Complete all bracketed Reporter agreement fields and legal review before publishing/);
+});
+
+test("Reporter job agreement starter renders reporter identity fields dynamically", () => {
+  const rendererSource = server.match(
+    /function staffAgreementValues\(profile, onboarding\) \{[\s\S]*?\n\}\n\nfunction renderStaffAgreement\(template, terms, profile, onboarding\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(rendererSource, "staff agreement renderer should exist");
+  const renderStaffAgreement = new Function(`${rendererSource}; return renderStaffAgreement;`)();
+  const termKeys = [...new Set(
+    [...reporterJobAgreementTemplate.matchAll(/\{\{terms\.([a-z][a-z0-9_]{0,49})\}\}/g)]
+      .map((match) => match[1])
+  )];
+  const terms = Object.fromEntries(termKeys.map((key) => [key, `Sample ${key}`]));
+  const resolved = renderStaffAgreement(
+    reporterJobAgreementTemplate,
+    terms,
+    {
+      full_name: "Sample Reporter",
+      email: "reporter@example.invalid",
+      phone: "+15555550123"
+    },
+    {
+      permanent_address_line1: "42 Test Street",
+      permanent_address_city: "Sample City",
+      permanent_address_district: "Sample District",
+      permanent_address_state: "Sample State",
+      permanent_address_postal_code: "000000"
+    }
+  );
+  assert.match(resolved, /Sample Reporter/);
+  assert.match(resolved, /reporter@example\.invalid/);
+  assert.match(resolved, /\+15555550123/);
+  assert.match(resolved, /42 Test Street, Sample City, Sample District, Sample State, 000000/);
+  assert.doesNotMatch(resolved, /\{\{(?:staff|terms)\./);
+  assert.match(resolved, /\[ID type\]/);
 });
 
 test("people's agreements lists approved reporters waiting on the published job agreement", () => {

@@ -35,6 +35,10 @@ const categoryIconKeys = new Set([
 const userCookie = "chowk_user_session";
 const adminCookie = "chowk_admin_session";
 const sessionMaxAge = 60 * 60;
+const reporterJobAgreementDefaultTemplate = fs.readFileSync(
+  path.join(__dirname, "reporter-job-agreement-template.txt"),
+  "utf8"
+);
 const adminNotificationPermissions = [
   "reporters.applications.review",
   "reporters.manage",
@@ -4075,6 +4079,9 @@ async function adminRoute(request, response, requestUrl, session) {
               role,
               label: roleDefinition.display_name,
               terms: termsByRole.get(role)?.terms || {},
+              default_template_content: role === "reporter"
+                ? reporterJobAgreementDefaultTemplate
+                : null,
               versions: versionsByRole.get(role) || []
             };
           }),

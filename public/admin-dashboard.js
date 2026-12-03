@@ -3129,7 +3129,8 @@ function renderRoleAgreements(root, data, roleFilter) {
         openRoleAgreementDraftDialog(
           role,
           published || versions.find((version) => version.status === "draft") || versions[0] || null,
-          agreement.terms || {}
+          agreement.terms || {},
+          agreement.default_template_content || ""
         ));
       card.append(createDraft);
     }
@@ -3375,19 +3376,31 @@ function openRoleAgreementTermsDialog(role, initialTerms) {
   );
 }
 
-function openRoleAgreementDraftDialog(role, templateSource, terms) {
+function openRoleAgreementDraftDialog(role, templateSource, terms, defaultTemplate = "") {
   openFormDialog(
     `Create ${role} agreement version`,
-    "Use the complete organization-approved wording. Personalization placeholders are replaced with the staff member's details when the agreement is shown. Saving creates an immutable draft; publishing remains a separate super-admin action.",
+    "Personalization placeholders are replaced with the staff member's details when the agreement is shown. Saving creates an immutable draft; publishing remains a separate super-admin action.",
     (form) => {
       addField(form, "Version label", "version", "text", "", { minLength: 1, maxLength: 40 });
-      form.append(makeElement(
-        "p",
-        "admin-dialog-help",
-        templateSource
-          ? `Starting from saved ${templateSource.status} version ${templateSource.version}.`
-          : "No saved wording exists for this role yet. Add the complete approved agreement text; this editor does not generate legal clauses."
-      ));
+      if (templateSource) {
+        form.append(makeElement(
+          "p",
+          "admin-dialog-help",
+          `Starting from saved ${templateSource.status} version ${templateSource.version}.`
+        ));
+      } else if (role === "reporter" && defaultTemplate) {
+        form.append(makeElement(
+          "p",
+          "admin-inline-warning",
+          "Loaded the complete wording from the supplied Reporter Engagement Agreement PDF as a draft. The source is marked for advocate review and still contains bracketed fields; complete those fields and the referenced terms before publishing."
+        ));
+      } else {
+        form.append(makeElement(
+          "p",
+          "admin-dialog-help",
+          "No saved wording exists for this role yet. Add the complete approved agreement text; this editor does not generate legal clauses."
+        ));
+      }
       const label = makeElement("label", "admin-form-field admin-agreement-template-field");
       label.append(makeElement("span", "", "Agreement wording"));
       const content = document.createElement("textarea");
@@ -3396,7 +3409,7 @@ function openRoleAgreementDraftDialog(role, templateSource, terms) {
       content.maxLength = 50000;
       content.minLength = 1;
       content.rows = 24;
-      content.value = templateSource?.template_content || "";
+      content.value = templateSource?.template_content || defaultTemplate;
       content.spellcheck = false;
       label.append(content);
       form.append(label);
@@ -3414,13 +3427,29 @@ function openRoleAgreementDraftDialog(role, templateSource, terms) {
         ].join(" · ") || "No structured term placeholders are currently available."
       ));
       const availableTerms = Object.keys(terms);
+      const referencedTerms = [...new Set(
+        [...content.value.matchAll(/\{\{terms\.([a-z][a-z0-9_]{0,49})\}\}/g)]
+          .map((match) => match[1])
+      )];
+      const termsToConfigure = referencedTerms.filter((key) =>
+        typeof terms[key] !== "string" || !terms[key].trim()
+      );
       placeholders.append(makeElement(
         "p",
         "admin-dialog-help",
-        availableTerms.length
-          ? `Optional structured term placeholders: ${availableTerms.map((key) => `{{terms.${key}}}`).join(" · ")}`
-          : "No optional structured terms are configured. Complete clauses can be written directly in the agreement wording above."
+        referencedTerms.length
+          ? `Terms referenced in this wording: ${referencedTerms.map((key) => `{{terms.${key}}}`).join(" · ")}`
+          : availableTerms.length
+            ? `Optional structured term placeholders: ${availableTerms.map((key) => `{{terms.${key}}}`).join(" · ")}`
+            : "No optional structured terms are configured. Complete clauses can be written directly in the agreement wording above."
       ));
+      if (termsToConfigure.length) {
+        placeholders.append(makeElement(
+          "p",
+          "admin-inline-warning",
+          `Configure these referenced values with “Manage optional term values” before previewing or publishing: ${termsToConfigure.join(", ")}.`
+        ));
+      }
       form.append(placeholders);
     },
     async (values) => {

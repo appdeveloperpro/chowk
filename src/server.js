@@ -111,6 +111,10 @@ function renderStaffAgreement(template, terms, profile, onboarding) {
   return rendered;
 }
 
+function normalizeAgreementVersionLabel(value) {
+  return typeof value === "string" ? value.trim().replace(/\s+/g, "-") : "";
+}
+
 function sendJson(response, statusCode, data) {
   response.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
@@ -4452,11 +4456,18 @@ async function adminRoute(request, response, requestUrl, session) {
         return;
       }
       const body = await readJsonBody(request, 60 * 1024);
-      const version = typeof body.version === "string" ? body.version.trim() : "";
+      const version = normalizeAgreementVersionLabel(body.version);
       const template = typeof body.template_content === "string" ? body.template_content : "";
-      if (!/^[A-Za-z0-9._-]{1,40}$/.test(version)
-          || !template.trim() || template.length > 50000) {
-        sendJson(response, 400, { error: "Provide a version label and non-empty agreement wording up to 50,000 characters." });
+      if (!/^[A-Za-z0-9._-]{1,40}$/.test(version)) {
+        sendJson(response, 400, {
+          error: "Use a version label with 1–40 letters, numbers, dots, underscores or hyphens; spaces are saved as hyphens."
+        });
+        return;
+      }
+      if (!template.trim() || template.length > 50000) {
+        sendJson(response, 400, {
+          error: "Agreement wording must be non-empty and no longer than 50,000 characters."
+        });
         return;
       }
       const result = await supabaseRequest("/rest/v1/rpc/chowk_superadmin_save_staff_role_agreement_draft", {

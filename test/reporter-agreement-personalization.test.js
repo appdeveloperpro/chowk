@@ -8,7 +8,7 @@ const adminDashboard = read("public/admin-dashboard.js");
 const server = read("src/server.js");
 const migration = read("supabase/migrations/0113_reporter_job_agreement_personalization.sql");
 const reporterJobAgreementTemplate = read("src/reporter-job-agreement-template.txt");
-const completionMigration = read("supabase/migrations/0114_reporter_job_agreement_completion.sql");
+const workflowTestingMigration = read("supabase/migrations/0115_reporter_agreement_workflow_testing.sql");
 
 test("reporter experience displays numeric values without rendering object objects", () => {
   const definition = adminDashboard.match(
@@ -34,9 +34,10 @@ test("reporter job agreement drafts reuse saved wording when no version is publi
   assert.match(server, /default_template_content: role === "reporter"\s*\?\s*reporterJobAgreementDefaultTemplate/);
   assert.match(adminDashboard, /agreement\.default_template_content \|\| ""/);
   assert.match(adminDashboard, /content\.value = templateSource\?\.template_content \|\| defaultTemplate/);
+  assert.doesNotMatch(adminDashboard, /Loaded the complete wording from the supplied Reporter Engagement Agreement PDF as a draft/);
 });
 
-test("Reporter job agreement starter preserves the PDF wording and guards unresolved draft fields", () => {
+test("Reporter job agreement starter preserves the PDF wording for workflow testing", () => {
   assert.match(reporterJobAgreementTemplate, /Reporter Engagement Agreement/);
   assert.match(reporterJobAgreementTemplate, /20\.7 This Agreement shall be stamped/);
   assert.match(reporterJobAgreementTemplate, /Schedule C – Reporter’s declaration/);
@@ -45,8 +46,25 @@ test("Reporter job agreement starter preserves the PDF wording and guards unreso
   assert.match(reporterJobAgreementTemplate, /\{\{staff\.phone\}\}/);
   assert.match(reporterJobAgreementTemplate, /\{\{staff\.address\}\}/);
   assert.match(reporterJobAgreementTemplate, /\[ID type\].*\[last 4 digits\]/);
-  assert.match(completionMigration, /Obtain legal review and remove the source draft notice before publishing/);
-  assert.match(completionMigration, /Complete all bracketed Reporter agreement fields and legal review before publishing/);
+  assert.doesNotMatch(reporterJobAgreementTemplate, /\{\{terms\./);
+  assert.match(reporterJobAgreementTemplate, /Schedule B – Verification checklist \(every report\)\n1\./);
+  assert.match(workflowTestingMigration, /chowk_render_staff_role_agreement/);
+  assert.doesNotMatch(workflowTestingMigration, /Complete all bracketed Reporter agreement fields/);
+});
+
+test("Reporter agreement version labels normalize spaces to hyphens", () => {
+  const normalizerSource = server.match(
+    /function normalizeAgreementVersionLabel\(value\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(normalizerSource, "agreement version label normalizer should exist");
+  const normalizeAgreementVersionLabel = new Function(
+    `${normalizerSource}; return normalizeAgreementVersionLabel;`
+  )();
+  assert.equal(
+    normalizeAgreementVersionLabel("Reporter Engagement Agreement 1.0"),
+    "Reporter-Engagement-Agreement-1.0"
+  );
+  assert.match(server, /const version = normalizeAgreementVersionLabel\(body\.version\)/);
 });
 
 test("Reporter job agreement starter renders reporter identity fields dynamically", () => {

@@ -3388,13 +3388,7 @@ function openRoleAgreementDraftDialog(role, templateSource, terms, defaultTempla
           "admin-dialog-help",
           `Starting from saved ${templateSource.status} version ${templateSource.version}.`
         ));
-      } else if (role === "reporter" && defaultTemplate) {
-        form.append(makeElement(
-          "p",
-          "admin-inline-warning",
-          "Loaded the complete wording from the supplied Reporter Engagement Agreement PDF as a draft. The source is marked for advocate review and still contains bracketed fields; complete those fields and the referenced terms before publishing."
-        ));
-      } else {
+      } else if (!(role === "reporter" && defaultTemplate)) {
         form.append(makeElement(
           "p",
           "admin-dialog-help",

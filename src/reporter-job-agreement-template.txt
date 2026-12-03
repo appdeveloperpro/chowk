@@ -2,7 +2,7 @@ Reporter Engagement Agreement
 Draft for review by a qualified advocate before use. Items in [square brackets] are to be
 filled in.
 This Reporter Engagement Agreement (“Agreement”) is made on [date] at [city] between:
-1. {{terms.company_legal_name}}, operating as “Chowk News”, a {{terms.company_entity_type}} with its registered office at {{terms.company_registered_address}} (registration no. {{terms.company_registration_number}}) (“Chowk”); and
+1. [Registered legal name], operating as “Chowk News”, a [company / LLP / partnership / proprietorship] with its registered office at [address] (registration no. [CIN / LLPIN / GSTIN]) (“Chowk”); and
 2. {{staff.full_name}}, aged 18 years or above, son/daughter/spouse of [name],
 residing at {{staff.address}}, holding [ID type] ending [last 4 digits], mobile {{staff.phone}}, email
 {{staff.email}} (“Reporter”).
@@ -104,8 +104,8 @@ and permission needed;
 credentials is accurate.
 6. Records and evidence
 6.1 The Reporter shall keep raw notes, original audio, video and photo files, messages with
-sources and supporting documents for {{terms.record_retention_period}} after each submission.
-6.2 The Reporter shall produce these records within {{terms.record_production_deadline}} of Chowk’s request and
+sources and supporting documents for [24] months after each submission.
+6.2 The Reporter shall produce these records within [48] hours of Chowk’s request and
 shall cooperate in any verification.
 6.3 The Reporter consents to Chowk relying on Platform logs, including submission times,
 device data and location data, as evidence.
@@ -143,7 +143,7 @@ afterwards.
 shall tell Chowk about any such material.
 9. Fees and payment
 9.1 Chowk shall pay the fees in Schedule A for Content that Chowk accepts or publishes,
-within {{terms.payment_deadline}} of the end of each {{terms.payment_cycle}}.
+within [30] days of the end of each [month / invoice].
 9.2 Chowk shall deduct tax at source where required. The Reporter is responsible for his
 or her own taxes and any GST registration.
 9.3 No fee is payable for rejected, unpublished or withdrawn Content unless Schedule A
@@ -180,13 +180,14 @@ Chowk’s own wilful misconduct.
 counsel, and may settle where it reasonably considers settlement prudent after
 consulting the Reporter. The Reporter shall cooperate and shall not settle, or
 communicate with the claimant about the Claim, without Chowk’s prior written consent.
-11.5 The Reporter shall reimburse legal and other costs as they are incurred, within
-{{terms.legal_cost_reimbursement_deadline}} of Chowk’s invoice with reasonable proof.
+11.5 The Reporter shall reimburse legal and other costs as they are incurred, within [15]
+days of Chowk’s invoice with reasonable proof.
 11.6 Nothing in this Agreement makes Chowk responsible for the Reporter’s own civil or
 criminal liability. The Reporter acknowledges that he or she may be separately liable to
 claimants and authorities. Nothing in this Agreement stops Chowk from cooperating with
 authorities or giving them the Reporter’s identity and records.
-11.7 {{terms.reporter_liability_clause}}
+11.7 [Optional: The Reporter’s total liability under this Section is limited to ₹ [amount],
+except for fabrication, fraud or wilful misconduct, for which it is unlimited.]
 12. Chowk’s rights and remedies
 12.1 Chowk may remove, disable, edit or label any Content at any time without notice.
 
@@ -210,14 +211,14 @@ assignment he or she considers unsafe. Chowk does not provide insurance unless
 Schedule A says so.
 15. Exclusivity per story and conflicts
 15.1 Content submitted to Chowk is exclusive to Chowk until the earliest of publication,
-rejection, or {{terms.story_exclusivity_period}} without a decision.
+rejection, or [72] hours without a decision.
 15.2 The Reporter shall not share unpublished Content with anyone else.
 15.3 The Reporter is free to work for others after this Agreement ends, subject to Sections
 8 and 10.
 16. Term and termination
-16.1 This Agreement starts on the date above and continues for {{terms.term_period}}, renewing
+16.1 This Agreement starts on the date above and continues for [12] months, renewing
 automatically for like periods unless a Party gives notice.
-16.2 Either Party may terminate for convenience on {{terms.termination_notice_period}} written notice. A message
+16.2 Either Party may terminate for convenience on [15] days’ written notice. A message
 through the Platform counts as written notice.
 
 16.3 Chowk may terminate immediately for false or fabricated Content, breach of Sections
@@ -227,7 +228,7 @@ deleted, and Chowk pays undisputed fees for accepted Content, subject to Section
 16.5 Sections 6, 8, 9.4, 10, 11, 12, 13 and 17 to 20 survive termination.
 17. Limitation of Chowk’s liability
 Chowk is not liable for indirect or consequential loss. Chowk’s total liability to the
-Reporter is limited to fees paid or payable in the preceding {{terms.company_liability_lookback_period}}, except for unpaid
+Reporter is limited to fees paid or payable in the preceding [3] months, except for unpaid
 fees due and where the law does not allow limitation.
 18. Electronic execution and records
 This Agreement may be signed physically, by e-signature (including Aadhaar eSign) or by
@@ -241,46 +242,40 @@ details.
 notice.
 19.3 Unresolved disputes shall be referred to arbitration under the Arbitration and
 Conciliation Act, 1996 before a sole arbitrator appointed by mutual consent or, failing that,
-by {{terms.arbitrator_appointment_method}}. The seat and venue are {{terms.arbitration_seat}} and the
-language is {{terms.arbitration_language}}. The award is final and binding.
-19.4 Courts at {{terms.court_jurisdiction}} have exclusive jurisdiction for interim relief and enforcement,
+by [the High Court / an arbitral institution]. The seat and venue are [Lucknow] and the
+language is [English / Hindi]. The award is final and binding.
+19.4 Courts at [Lucknow] have exclusive jurisdiction for interim relief and enforcement,
 and Chowk may seek injunctive relief, including takedown and preservation of evidence,
 at any time.
 20. General
 20.1 This Agreement is the entire agreement between the Parties on its subject. It may be
 amended only in writing or by the Reporter’s in-app acceptance after notice. Updates to
-Schedule B and the editorial guidelines take effect on notice but shall not reduce agreed
-
-fees.
+Schedule B and the editorial guidelines take effect on notice but shall not reduce agreed fees.
 20.2 If any provision is unenforceable, the rest remains in force. No waiver is effective
 unless in writing.
 20.3 Chowk may assign this Agreement to a successor or affiliate. The Reporter may not
 assign or subcontract.
 20.4 Neither Party is liable for delay caused by events beyond its reasonable control.
-20.5 This Agreement is made in English and Hindi. {{terms.controlling_language}} prevails if they differ.
+20.5 This Agreement is made in English and Hindi. [English / Hindi] prevails if they differ.
 20.6 The Reporter confirms that he or she has read this Agreement, has had it explained in
 a language he or she understands, and has had the chance to take independent legal
 advice.
 20.7 This Agreement shall be stamped as required under the applicable Stamp Act. Stamp
-costs are borne by {{terms.stamp_cost_bearer}}.
+costs are borne by [Chowk].
 Schedule A – Reporter and engagement details
+Reporter Code: [ ]
+Assigned Area: State [Uttar Pradesh] · Zone [ ] · District [ ] · Division [ ]
+Beat / categories: [ ]
+Fees: [₹ per accepted story / monthly retainer ₹ ___]
+Payment cycle: [ ]
+Payment details: Held securely on the Platform, not written here
+Term and notice: [12 months] · [15 days]
+Record retention: [24 months]
+Optional liability cap (Section 11.7): [None / ₹ ___]
+Insurance provided by Chowk: [None / details]
 Schedule B – Verification checklist (every report)
 1. Did I see or hear this myself, or verify it with a reliable source?
 2. Is every allegation tied to a document or named source?
-
-Item Details
-Reporter Code [ ]
-Assigned Area State [Uttar Pradesh] · Zone [ ] · District [ ] ·
-Division [ ]
-Beat / categories [ ]
-Fees {{terms.fee_terms}}
-Payment cycle {{terms.payment_cycle}}
-Payment details Held securely on the Platform, not written here
-Term and notice {{terms.term_period}} · {{terms.termination_notice_period}}
-Record retention {{terms.record_retention_period}}
-Optional liability cap (Section 11.7) {{terms.reporter_liability_summary}}
-Insurance provided by Chowk {{terms.insurance_terms}}
-
 3. Did I seek and record the other side’s version?
 4. Are names, dates, places and numbers checked?
 5. Are photos, audio and video genuine, unedited, and taken at the stated place and time?

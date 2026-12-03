@@ -7728,7 +7728,8 @@ async function workspaceRoute(request, response, requestUrl, session) {
             )
           )),
         contentAssignments: assignments.payload || [],
-        canManageMedia: (permissions.payload || []).includes("newsroom.media.manage")
+        canManageMedia: hasOrganizationAdminRole
+          || (permissions.payload || []).includes("newsroom.media.manage")
       } });
       return;
     }

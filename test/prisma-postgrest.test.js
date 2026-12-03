@@ -2,8 +2,44 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { statusForError, tableQuery } = require("../src/prisma-postgrest");
+const { executeRpcRequest, statusForError, tableQuery } = require("../src/prisma-postgrest");
 const { modelsByTable } = require("../src/prisma-schema");
+
+test("Prisma RPC serializes JSONB arrays before binding them", async () => {
+  const requestedFields = [{
+    field: "profile_photo",
+    kind: "reupload",
+    instruction: "Upload a current photo."
+  }];
+  const calls = [];
+  const transaction = {
+    async $queryRawUnsafe(statement, ...parameters) {
+      if (statement.includes("FROM pg_proc")) {
+        return [{
+          argument_names: ["requested_fields"],
+          argument_modes: ["i"],
+          argument_types: ["jsonb"],
+          default_count: 0,
+          returns_set: false,
+          returns_record: false,
+          return_type_kind: "b"
+        }];
+      }
+      calls.push({ statement, parameters });
+      return [{ value: true }];
+    }
+  };
+
+  const result = await executeRpcRequest(
+    transaction,
+    "chowk_admin_review_reporter_application_scoped",
+    { requested_fields: requestedFields }
+  );
+
+  assert.equal(result, true);
+  assert.deepEqual(calls[0].parameters, [JSON.stringify(requestedFields)]);
+  assert.match(calls[0].statement, /"requested_fields" => \$1::jsonb/);
+});
 
 test("Prisma table queries preserve aliased relation selections and nested filters", () => {
   const url = new URL(

@@ -612,7 +612,12 @@ async function executeRpcRequest(transaction, functionName, body) {
     if (!Object.hasOwn(args, argument.name)) continue;
     if (!argument.name) throw new Error("The database function has an unnamed input parameter.");
     const type = validSqlType(argument.type);
-    parameters.push(args[argument.name]);
+    const value = args[argument.name];
+    parameters.push(
+      ["json", "jsonb"].includes(type.toLowerCase()) && value !== null
+        ? JSON.stringify(value)
+        : value
+    );
     namedArguments.push(`${quotedIdentifier(argument.name)} => $${parameters.length}::${type}`);
   }
   const invocation = `public.${quotedIdentifier(functionName)}(${namedArguments.join(", ")})`;
@@ -689,4 +694,10 @@ async function prismaPostgrestRequest(endpoint, options, { url, apiKey, requestC
   }
 }
 
-module.exports = { prismaPostgrestRequest, rememberVerifiedToken, statusForError, tableQuery };
+module.exports = {
+  executeRpcRequest,
+  prismaPostgrestRequest,
+  rememberVerifiedToken,
+  statusForError,
+  tableQuery
+};

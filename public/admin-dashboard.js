@@ -3123,7 +3123,11 @@ function renderRoleAgreements(root, data, roleFilter) {
     }
 
     if (canEditWording) {
-      const createDraft = makeElement("button", "admin-primary-button", "Create wording draft");
+      const createDraft = makeElement(
+        "button",
+        "admin-primary-button",
+        published ? "Edit as new version" : "Create wording draft"
+      );
       createDraft.type = "button";
       createDraft.addEventListener("click", () =>
         openRoleAgreementDraftDialog(
@@ -3133,6 +3137,35 @@ function renderRoleAgreements(root, data, roleFilter) {
           agreement.default_template_content || ""
         ));
       card.append(createDraft);
+
+      if (published) {
+        const deletePublished = makeElement("button", "admin-row-button danger", "Delete published version");
+        deletePublished.type = "button";
+        deletePublished.addEventListener("click", async () => {
+          if (!window.confirm(
+            "Delete this published version? If a reporter has accepted it, the version will be archived instead to preserve the acceptance history. Without a published version, reporters cannot accept this agreement."
+          )) return;
+          deletePublished.disabled = true;
+          try {
+            const result = unwrapData(await apiRequest(
+              `admin/role-agreements/${role}/${encodeURIComponent(published.id)}`,
+              "DELETE"
+            ));
+            await loadSection("role-agreements");
+            void showAdminMessage(
+              result?.action === "archived" ? "Agreement version archived" : "Agreement version deleted",
+              result?.action === "archived"
+                ? "Reporter acceptance history exists, so the wording was archived rather than deleted."
+                : "No reporters had accepted this version, so it was deleted. Publish a replacement before reporters continue onboarding."
+            );
+          } catch (error) {
+            void showAdminMessage("Agreement version was not deleted", error.message);
+          } finally {
+            deletePublished.disabled = false;
+          }
+        });
+        card.append(deletePublished);
+      }
     }
 
     const history = versions.filter((version) => version.status !== "published");

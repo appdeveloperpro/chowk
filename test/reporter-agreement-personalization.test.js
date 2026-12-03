@@ -9,6 +9,7 @@ const server = read("src/server.js");
 const migration = read("supabase/migrations/0113_reporter_job_agreement_personalization.sql");
 const reporterJobAgreementTemplate = read("src/reporter-job-agreement-template.txt");
 const workflowTestingMigration = read("supabase/migrations/0115_reporter_agreement_workflow_testing.sql");
+const agreementManagementMigration = read("supabase/migrations/0116_superadmin_manage_published_staff_agreements.sql");
 
 test("reporter experience displays numeric values without rendering object objects", () => {
   const definition = adminDashboard.match(
@@ -65,6 +66,18 @@ test("Reporter agreement version labels normalize spaces to hyphens", () => {
     "Reporter-Engagement-Agreement-1.0"
   );
   assert.match(server, /const version = normalizeAgreementVersionLabel\(body\.version\)/);
+});
+
+test("published agreement changes use new versions and preserve accepted wording on deletion", () => {
+  assert.match(adminDashboard, /published \? "Edit as new version" : "Create wording draft"/);
+  assert.match(adminDashboard, /published \|\| versions\.find\(\(version\) => version\.status === "draft"\)/);
+  assert.match(adminDashboard, /If a reporter has accepted it, the version will be archived instead/);
+  assert.match(server, /identity\.role !== "super_admin"[\s\S]*?Only a super admin can delete published agreement wording/);
+  assert.match(server, /chowk_superadmin_delete_or_archive_staff_role_agreement/);
+  assert.match(agreementManagementMigration, /where id = target_version and role = target_role and status = 'published'[\s\S]*?for update/);
+  assert.match(agreementManagementMigration, /where agreement_version_id = agreement\.id/);
+  assert.match(agreementManagementMigration, /set status = 'archived'[\s\S]*?return 'archived'/);
+  assert.match(agreementManagementMigration, /delete from public\.staff_role_agreement_versions[\s\S]*?return 'deleted'/);
 });
 
 test("Reporter job agreement starter renders reporter identity fields dynamically", () => {

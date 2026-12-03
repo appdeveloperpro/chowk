@@ -4507,6 +4507,39 @@ async function adminRoute(request, response, requestUrl, session) {
       return;
     }
 
+    const roleAgreementDelete = pathname.match(
+      /^\/api\/admin\/role-agreements\/([a-z][a-z0-9_-]*)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+    );
+    if (roleAgreementDelete && request.method === "DELETE") {
+      if (identity.role !== "super_admin") {
+        sendJson(response, 403, { error: "Only a super admin can delete published agreement wording." });
+        return;
+      }
+      const result = await supabaseRequest(
+        "/rest/v1/rpc/chowk_superadmin_delete_or_archive_staff_role_agreement",
+        {
+          method: "POST",
+          token,
+          body: {
+            target_role: roleAgreementDelete[1],
+            target_version: roleAgreementDelete[2]
+          }
+        }
+      );
+      if (!result.response.ok) {
+        sendJson(response, result.response.status, {
+          error: apiErrorMessage(result.payload, "Published agreement wording could not be deleted.")
+        });
+        return;
+      }
+      if (!["deleted", "archived"].includes(result.payload)) {
+        sendJson(response, 502, { error: "Agreement deletion returned an unexpected result." });
+        return;
+      }
+      sendJson(response, 200, { success: true, data: { action: result.payload } });
+      return;
+    }
+
     if (pathname === "/api/admin/staff-roles" && request.method === "GET") {
       const roles = await supabaseRequest(
         "/rest/v1/staff_role_definitions?select=id,role_key,display_name,description,duties,access_profile,is_builtin,is_active,created_at,updated_at,permissions:staff_role_permissions(permission_key,scope)&order=is_builtin.desc,display_name.asc",

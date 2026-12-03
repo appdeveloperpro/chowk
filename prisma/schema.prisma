@@ -2027,6 +2027,8 @@ model profiles {
   reporter_application_review_scopes_reporter_application_review_scopes_user_idToprofiles                       reporter_application_review_scopes[]         @relation("reporter_application_review_scopes_user_idToprofiles")
   reporter_applications_reporter_applications_reviewed_byToprofiles                                             reporter_applications[]                      @relation("reporter_applications_reviewed_byToprofiles")
   reporter_applications_reporter_applications_user_idToprofiles                                                 reporter_applications?                       @relation("reporter_applications_user_idToprofiles")
+  reporter_job_agreement_assignments_reporter_job_agreement_assignments_assigned_byToprofiles                    reporter_job_agreement_assignments[]          @relation("reporter_job_agreement_assignments_assigned_byToprofiles")
+  reporter_job_agreement_assignments_reporter_job_agreement_assignments_user_idToprofiles                        reporter_job_agreement_assignments[]          @relation("reporter_job_agreement_assignments_user_idToprofiles")
   reporter_assignments_reporter_assignments_assigned_byToprofiles                                               reporter_assignments[]                       @relation("reporter_assignments_assigned_byToprofiles")
   reporter_assignments_reporter_assignments_user_idToprofiles                                                   reporter_assignments?                        @relation("reporter_assignments_user_idToprofiles")
   reporter_organization_profile                                                                                 reporter_organization_profile[]
@@ -2271,11 +2273,39 @@ model reporter_applications {
   reporter_service_agreement_issues_reporter_applications_service_agreement_issue_idToreporter_service_agreement_issues reporter_service_agreement_issues?       @relation("reporter_applications_service_agreement_issue_idToreporter_service_agreement_issues", fields: [service_agreement_issue_id], references: [id], onUpdate: NoAction)
   states                                                                                                                states?                                  @relation(fields: [state_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   profiles_reporter_applications_user_idToprofiles                                                                      profiles                                 @relation("reporter_applications_user_idToprofiles", fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reporter_job_agreement_assignments                                                                                     reporter_job_agreement_assignments[]
   reporter_service_agreement_acceptances                                                                                reporter_service_agreement_acceptances[]
   reporter_service_agreement_issues_reporter_service_agreement_issues_application_idToreporter_applications             reporter_service_agreement_issues?       @relation("reporter_service_agreement_issues_application_idToreporter_applications")
 
   @@index([state_id, rto_office_id, status], map: "reporter_applications_rto_idx")
   @@index([status, created_at(sort: Desc)], map: "reporter_applications_status_idx")
+  @@schema("public")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model reporter_job_agreement_assignments {
+  id                   BigInt    @id @default(autoincrement())
+  application_id       BigInt
+  user_id              String    @db.Uuid
+  agreement_version_id String    @db.Uuid
+  status               String    @default("assigned")
+  assigned_by          String?   @db.Uuid
+  assigned_at          DateTime  @default(now()) @db.Timestamptz(6)
+  notified_at          DateTime? @db.Timestamptz(6)
+  accepted_at          DateTime? @db.Timestamptz(6)
+  acceptance_id        String?   @db.Uuid
+  reminder_count       Int       @default(0)
+  last_reminder_at     DateTime? @db.Timestamptz(6)
+  reporter_applications reporter_applications @relation(fields: [application_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  profiles_assigned_by profiles? @relation("reporter_job_agreement_assignments_assigned_byToprofiles", fields: [assigned_by], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  profiles_user        profiles  @relation("reporter_job_agreement_assignments_user_idToprofiles", fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  staff_role_agreement_versions staff_role_agreement_versions @relation(fields: [agreement_version_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  staff_role_agreement_acceptances staff_role_agreement_acceptances? @relation(fields: [acceptance_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([application_id, agreement_version_id])
+  @@index([user_id, assigned_at(sort: Desc)], map: "reporter_job_agreement_assignments_user_idx")
+  @@index([agreement_version_id, status], map: "reporter_job_agreement_assignments_version_idx")
   @@schema("public")
 }
 
@@ -2481,6 +2511,8 @@ model staff_credentials {
   subject_user_id_snapshot                        String    @db.Uuid
   avatar_url_snapshot                             String?
   member_since_snapshot                           DateTime? @db.Timestamptz(6)
+  details_snapshot                               Json      @default("{}")
+  organization_snapshot                          Json      @default("{}")
   issued_by                                       String?   @db.Uuid
   issued_by_name_snapshot                         String
   issued_by_role_snapshot                         String
@@ -2562,6 +2594,7 @@ model staff_role_agreement_acceptances {
   signer_name                   String?
   acceptance_statement          String?
   staff_role_agreement_versions staff_role_agreement_versions @relation(fields: [agreement_version_id], references: [id], onUpdate: NoAction)
+  reporter_job_agreement_assignments reporter_job_agreement_assignments[]
 
   @@unique([user_id, role, agreement_version_id], map: "staff_role_agreement_acceptan_user_id_role_agreement_versio_key")
   @@unique([user_id, role, agreement_version_id, rendered_sha256], map: "staff_role_agreement_acceptance_copy_unique_idx", where: raw("(rendered_sha256 IS NOT NULL)"))
@@ -2596,6 +2629,7 @@ model staff_role_agreement_versions {
   published_by                     String?                            @db.Uuid
   published_at                     DateTime?                          @db.Timestamptz(6)
   staff_role_agreement_acceptances staff_role_agreement_acceptances[]
+  reporter_job_agreement_assignments reporter_job_agreement_assignments[]
 
   @@unique([role, version])
   @@index([role, created_at(sort: Desc)], map: "staff_role_agreement_versions_role_created_idx")

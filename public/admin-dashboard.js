@@ -11,7 +11,8 @@ const adminNotificationPermissions = [
   "newsroom.reports.manage"
 ];
 const adminNotificationSections = new Set([
-  "applications", "articles", "opinion-submissions", "comments", "reports"
+  "applications", "articles", "opinion-submissions", "comments", "reports",
+  "role-agreements", "reporter-credentials"
 ]);
 const sectionLabels = Object.fromEntries(
   navItems.map((item) => [
@@ -848,6 +849,20 @@ async function openAdminNotification(notification) {
   if (notification.section_key === "applications"
       && ["reporter", "newsroom"].includes(notification.workflow_tab)) {
     await loadWorkflowPage("applications", notification.workflow_tab);
+    return;
+  }
+  if (notification.section_key === "role-agreements") {
+    agreementPanelMode = "records";
+    await loadWorkflowPage(
+      "agreements",
+      workflowTabs.agreements.some((tab) => tab.key === notification.workflow_tab)
+        ? notification.workflow_tab
+        : "reporter"
+    );
+    return;
+  }
+  if (notification.section_key === "reporter-credentials") {
+    await loadWorkflowPage("credentials", "all");
     return;
   }
   await loadSection(notification.section_key);
@@ -3231,6 +3246,10 @@ function renderRoleAgreements(root, data, roleFilter) {
 
 function renderAgreementRecords(root, records) {
   const rows = Array.isArray(records) ? records : [];
+  const canNotifyReporterAgreement = ["admin", "super_admin"].includes(sessionIdentity?.role)
+    || ["reporters.manage", "newsroom.people.manage"].some((permission) =>
+      sessionPermissions.includes(permission)
+    );
   root.append(makeElement(
     "p",
     "admin-workflow-scope-note",
@@ -3257,10 +3276,11 @@ function renderAgreementRecords(root, records) {
   const table = document.createElement("table");
   const head = document.createElement("thead");
   const heading = document.createElement("tr");
-  ["Person", "Email", "Role", "Agreement", "Version", "Status", "Issued", "Accepted"].forEach((label) =>
+  ["Person", "Email", "Role", "Agreement", "Version", "Status", "Delivery", "Issued", "Accepted by", "Accepted on"].forEach((label) =>
     heading.append(makeElement("th", "", label))
   );
   heading.append(makeElement("th", "", "Copy"));
+  heading.append(makeElement("th", "", "Actions"));
   head.append(heading);
   table.append(head);
   const body = document.createElement("tbody");
@@ -3273,7 +3293,16 @@ function renderAgreementRecords(root, records) {
       record.agreement_type || "Job agreement",
       record.version || "—",
       record.status || "—",
+      record.agreement_type === "Job agreement" && record.role === "Reporter"
+        ? record.dispatch_status === "reacceptance_required" ? "Re-acceptance needed"
+          : record.dispatch_status === "notified" ? "Notified"
+          : record.dispatch_status === "assigned" ? "Assigned"
+            : record.dispatch_status === "accepted" ? "Accepted"
+              : record.dispatch_status === "superseded" ? "Superseded"
+                : "Not assigned"
+        : "—",
       record.issued_at ? formatDate(record.issued_at) : "—",
+      record.signer_name || "—",
       record.accepted_at ? formatDate(record.accepted_at) : "Not accepted"
     ].forEach((value) => row.append(makeElement("td", "", value)));
     const copyCell = document.createElement("td");
@@ -3283,6 +3312,46 @@ function renderAgreementRecords(root, records) {
       copyCell.textContent = "—";
     }
     row.append(copyCell);
+    const actions = document.createElement("td");
+    if (record.agreement_type === "Job agreement"
+        && record.role === "Reporter"
+        && record.status === "Awaiting acceptance"
+        && record.user_id
+        && canNotifyReporterAgreement) {
+      const remind = makeElement(
+        "button",
+        "admin-row-button",
+        ["notified", "reacceptance_required", "accepted"].includes(record.dispatch_status)
+          ? "Send reminder"
+          : "Assign & send"
+      );
+      remind.type = "button";
+      remind.addEventListener("click", async () => {
+        remind.disabled = true;
+        try {
+          const result = unwrapData(await apiRequest(
+            `admin/agreement-records/reporters/${encodeURIComponent(record.user_id)}/remind`,
+            "POST",
+            {}
+          ));
+          await showAdminMessage(
+            result?.action === "reminded" ? "Reminder sent" : "Agreement assigned",
+            result?.action === "reminded"
+              ? "The Reporter was reminded to review and accept the current job agreement."
+              : "The current Reporter job agreement was assigned and a dashboard notification was sent."
+          );
+          await loadWorkflowPage("agreements", activeWorkflowTabs.agreements);
+        } catch (error) {
+          void showAdminMessage("Agreement notification was not sent", error.message);
+        } finally {
+          remind.disabled = false;
+        }
+      });
+      actions.append(remind);
+    } else {
+      actions.textContent = "—";
+    }
+    row.append(actions);
     body.append(row);
   });
   table.append(body);
@@ -3331,7 +3400,7 @@ function openRoleAgreementPreviewDialog(role, version, content) {
   dialog.className = "admin-json-dialog admin-role-agreement-preview-dialog";
   const body = makeElement("section", "admin-json-form");
   body.append(
-    makeElement("span", "admin-eyebrow", "SAMPLE PREVIEW · NOT FOR SIGNATURE"),
+    makeElement("span", "admin-eyebrow", "SAMPLE PREVIEW · NOT AN ACCEPTANCE"),
     makeElement("h2", "", `${role.charAt(0).toUpperCase()}${role.slice(1)} agreement · ${version}`),
     makeElement(
       "p",

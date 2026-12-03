@@ -10,6 +10,8 @@ const migration = read("supabase/migrations/0113_reporter_job_agreement_personal
 const reporterJobAgreementTemplate = read("src/reporter-job-agreement-template.txt");
 const workflowTestingMigration = read("supabase/migrations/0115_reporter_agreement_workflow_testing.sql");
 const agreementManagementMigration = read("supabase/migrations/0116_superadmin_manage_published_staff_agreements.sql");
+const reporterWorkflowMigration = read("supabase/migrations/0117_reporter_agreement_delivery_and_access.sql");
+const reporterDashboard = read("public/reporter.js");
 
 test("reporter experience displays numeric values without rendering object objects", () => {
   const definition = adminDashboard.match(
@@ -116,7 +118,7 @@ test("Reporter job agreement starter renders reporter identity fields dynamicall
 });
 
 test("people's agreements lists approved reporters waiting on the published job agreement", () => {
-  assert.match(server, /reporter_applications\?select=id,user_id,status&status=eq\.approved/);
+  assert.match(server, /reporter_applications\?select=id,user_id,status,created_at&status=in\.\(approved,active\)/);
   assert.match(server, /publishedReporterJobAgreement/);
   assert.match(server, /reporter-job-agreement-pending-\$\{application\.id\}/);
   assert.match(server, /status: "Awaiting acceptance"/);
@@ -129,4 +131,49 @@ test("reporter agreement rendering and acceptance use the applicant's submitted 
   assert.match(migration, /select details\.\* into reporter_details/);
   assert.match(migration, /reporter_details\.permanent_address_line1[\s\S]*?reporter_details\.date_of_birth::text/);
   assert.match(migration, /target_rendered_content is distinct from resolved_copy/);
+});
+
+test("current Reporter agreement is assigned, notified, and accepted per reporter", () => {
+  assert.match(reporterWorkflowMigration, /create table if not exists public\.reporter_job_agreement_assignments/);
+  assert.match(reporterWorkflowMigration, /user_notifications\(user_id, title, message, action, event_key\)/);
+  assert.match(reporterWorkflowMigration, /format\('reporter-job-agreement-assignment:%s', assignment_id_value\)/);
+  assert.match(reporterWorkflowMigration, /reporter_agreement_accepted/);
+  assert.match(reporterWorkflowMigration, /chowk_admin_send_reporter_job_agreement_reminder/);
+  assert.match(server, /reporter_job_agreement_assignments\?select=id,application_id,user_id,agreement_version_id/);
+  assert.match(server, /chowk_admin_send_reporter_job_agreement_reminder/);
+  assert.match(server, /assignment_id: assignment\.id/);
+  assert.match(adminDashboard, /Assign & send/);
+  assert.match(adminDashboard, /Send reminder/);
+  assert.match(adminDashboard, /Accepted by/);
+  assert.match(adminDashboard, /"role-agreements", "reporter-credentials"/);
+  assert.match(reporterDashboard, /I have reviewed and accept this Reporter job agreement/);
+  assert.doesNotMatch(reporterDashboard, /sign this Reporter job agreement/i);
+  assert.match(server, /currentReporterAcceptanceIds\.has\(acceptance\.id\)/);
+  assert.match(reporterWorkflowMigration, /not public\.chowk_reporter_staff_role_agreement_is_accepted\(application\.user_id\)/);
+});
+
+test("Reporter newsroom access requires current agreement, verified mobile, and a valid acknowledged letter", () => {
+  const accessCheck = reporterWorkflowMigration.match(
+    /create or replace function public\.chowk_user_has_active_reporter_assignment[\s\S]*?\n\$\$;/
+  )?.[0];
+  assert.ok(accessCheck, "Reporter access helper should be replaced");
+  assert.match(accessCheck, /chowk_reporter_staff_role_agreement_is_accepted/);
+  assert.match(accessCheck, /chowk_reporter_mobile_is_verified/);
+  assert.match(accessCheck, /credential\.acknowledged_at is not null/);
+  assert.match(accessCheck, /credential\.valid_from <= current_date/);
+  assert.match(accessCheck, /credential\.valid_until >= current_date/);
+  assert.match(reporterDashboard, /reporterData\.active_reporter_access === true/);
+  assert.match(reporterDashboard, /credential\.acknowledged_at/);
+  assert.match(reporterDashboard, /\["approved", "active"\]\.includes\(application\.status\) \? "current"/);
+  assert.match(server, /rpc\/chowk_user_has_active_reporter_access/);
+  assert.match(server, /mobile_number_verified_by/);
+});
+
+test("credential printing uses stored identity and organization snapshots", () => {
+  assert.match(reporterWorkflowMigration, /add column if not exists details_snapshot jsonb/);
+  assert.match(reporterWorkflowMigration, /add column if not exists organization_snapshot jsonb/);
+  assert.match(reporterWorkflowMigration, /create trigger chowk_snapshot_staff_credential_details/);
+  assert.match(reporterWorkflowMigration, /agreement_version_id uuid not null references public\.staff_role_agreement_versions\(id\) on delete cascade/);
+  assert.match(server, /member_since_snapshot,details_snapshot,organization_snapshot&id=eq\.\$\{credentialPrintRoute/);
+  assert.match(server, /member_since_snapshot,details_snapshot,organization_snapshot&id=eq\.\$\{encodeURIComponent\(reporterPrint/);
 });

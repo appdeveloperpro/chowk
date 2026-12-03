@@ -109,6 +109,15 @@ test("Prisma adapter SQL permission errors retain their HTTP 403 status", () => 
   }), 403);
 });
 
+test("Reporter workflow tables and credential snapshot fields are exposed to PostgREST", () => {
+  const assignments = modelsByTable.get("reporter_job_agreement_assignments");
+  const credentials = modelsByTable.get("staff_credentials");
+
+  assert.ok(assignments?.fields.some((field) => field.name === "agreement_version_id"));
+  assert.ok(credentials?.fields.some((field) => field.name === "details_snapshot"));
+  assert.ok(credentials?.fields.some((field) => field.name === "organization_snapshot"));
+});
+
 test("every statically referenced app data table has a Prisma model", () => {
   const server = fs.readFileSync(path.join(__dirname, "..", "src", "server.js"), "utf8");
   const tables = new Set(

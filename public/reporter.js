@@ -2063,8 +2063,21 @@ function renderStatus() {
   statusPanel.hidden = false;
   const application = reporterData.application;
   const reporter = reporterData.reporter;
-  const hasReporterAccess = application?.status === "active"
-    && reporter?.assignments?.some((assignment) => !assignment.effective_to);
+  const today = new Date().toISOString().slice(0, 10);
+  const activeAuthority = reporterData.credentials?.some((credential) =>
+    credential.credential_type === "authority_letter"
+      && credential.status === "active"
+      && credential.acknowledged_at
+      && credential.valid_from <= today
+      && credential.valid_until >= today
+  );
+  const privateDetails = application?.private_details || {};
+  const mobileVerified = Boolean(privateDetails.mobile_number
+    && privateDetails.mobile_number === privateDetails.verified_mobile_number
+    && privateDetails.mobile_number_verified_at
+    && privateDetails.mobile_number_verified_by);
+  const acceptedCurrentJobAgreement = Boolean(reporterJobAgreement?.accepted);
+  const hasReporterAccess = reporterData.active_reporter_access === true;
   if (!application && !reporter) {
     if (identity.role === "subscriber") {
       statusPanel.hidden = true;
@@ -2085,16 +2098,6 @@ function renderStatus() {
     statusPanel.append(deskLink);
   }
   if (application) {
-    const activeAuthority = reporterData.credentials?.some((credential) =>
-      credential.credential_type === "authority_letter" && credential.status === "active"
-        && credential.valid_from <= new Date().toISOString().slice(0, 10)
-        && credential.valid_until >= new Date().toISOString().slice(0, 10)
-    );
-    const acceptedCurrentJobAgreement = Boolean(reporterJobAgreement?.accepted);
-    const privateDetails = application.private_details || {};
-    const mobileVerified = Boolean(privateDetails.mobile_number
-      && privateDetails.mobile_number === privateDetails.verified_mobile_number
-      && privateDetails.mobile_number_verified_at);
     const isRejected = application.status === "rejected";
     const stages = [
       { label: "Application", state: "complete", detail: "Submitted" },
@@ -2111,10 +2114,10 @@ function renderStatus() {
         label: "Job agreement",
         state: isRejected ? "not-applicable"
           : acceptedCurrentJobAgreement ? "complete"
-            : application.status === "approved" ? "current" : "waiting",
+            : ["approved", "active"].includes(application.status) ? "current" : "waiting",
         detail: isRejected ? "Not applicable"
           : acceptedCurrentJobAgreement ? "Accepted"
-            : application.status === "approved" ? "Your action" : "After approval"
+            : ["approved", "active"].includes(application.status) ? "Your action" : "After approval"
       },
       {
         label: "Mobile check",
@@ -2142,10 +2145,11 @@ function renderStatus() {
         label: "Reporter access",
         state: isRejected ? "not-applicable"
           : hasReporterAccess ? "complete"
-            : application.status === "approved" ? "current" : "waiting",
+            : ["approved", "active"].includes(application.status) ? "current" : "waiting",
         detail: isRejected ? "Not applicable"
           : hasReporterAccess ? "Active"
-            : application.status === "approved" ? "After letter acceptance" : "After onboarding"
+            : application.status === "approved" ? "After letter acceptance"
+              : ["approved", "active"].includes(application.status) ? "Complete onboarding checks" : "After onboarding"
       }
     ];
     const timeline = element("ol", "reporter-timeline");

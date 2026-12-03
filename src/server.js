@@ -194,12 +194,28 @@ async function credentialCardDetails(credential, token) {
     };
   }
 
+  const detailsSnapshot = credential.details_snapshot
+    && typeof credential.details_snapshot === "object"
+    && !Array.isArray(credential.details_snapshot)
+    ? credential.details_snapshot
+    : {};
+  const organizationSnapshot = credential.organization_snapshot
+    && typeof credential.organization_snapshot === "object"
+    && !Array.isArray(credential.organization_snapshot)
+    ? credential.organization_snapshot
+    : {};
+  const hasDetailsSnapshot = detailsSnapshot.snapshot_version === 1;
+  const hasOrganizationSnapshot = organizationSnapshot.snapshot_version === 1;
   const [organizationResult, profileResult] = await Promise.all([
-    supabaseRequest(
-      "/rest/v1/reporter_organization_profile?select=legal_name,registered_address,official_email,official_phone,is_verified&id=eq.true&limit=1",
-      { token }
-    ),
-    supabaseRequest(`/rest/v1/profiles?select=created_at&id=eq.${encodeURIComponent(userId)}&limit=1`, { token })
+    hasOrganizationSnapshot
+      ? Promise.resolve({ response: { ok: true }, payload: [] })
+      : supabaseRequest(
+        "/rest/v1/reporter_organization_profile?select=legal_name,registered_address,official_email,official_phone,is_verified&id=eq.true&limit=1",
+        { token }
+      ),
+    credential.member_since_snapshot
+      ? Promise.resolve({ response: { ok: true }, payload: [] })
+      : supabaseRequest(`/rest/v1/profiles?select=created_at&id=eq.${encodeURIComponent(userId)}&limit=1`, { token })
   ]);
   if (!organizationResult.response.ok || !profileResult.response.ok) {
     const failedResult = !organizationResult.response.ok ? organizationResult : profileResult;
@@ -208,10 +224,15 @@ async function credentialCardDetails(credential, token) {
       { statusCode: failedResult.response.status }
     );
   }
-  const organization = organizationResult.payload?.[0] || {};
+  const organization = hasOrganizationSnapshot
+    ? organizationSnapshot
+    : organizationResult.payload?.[0] || {};
   const memberSinceValue = credential.member_since_snapshot || profileResult.payload?.[0]?.created_at || "";
   const fields = {
-    coverageArea: "", district: "", state: "", emergencyContact: "", bloodGroup: "", photo: "",
+    coverageArea: "", district: "", state: "",
+    emergencyContact: detailsSnapshot.emergency_contact_phone || "",
+    bloodGroup: detailsSnapshot.blood_group || "",
+    photo: "",
     memberSince: memberSinceValue && !Number.isNaN(Date.parse(memberSinceValue))
       ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(memberSinceValue))
       : "—",
@@ -220,96 +241,110 @@ async function credentialCardDetails(credential, token) {
     companyEmail: organization.is_verified ? organization.official_email || "" : "",
     companyName: organization.is_verified ? organization.legal_name || "" : ""
   };
-  let photoPath = "";
+  let photoPath = credential.avatar_url_snapshot || "";
   let coverageAreaId = "";
   let applicationCoverageAreaId = "";
+  const scopeSnapshot = credential.scope || credential.scope_snapshot || {};
   if (credential.role_snapshot === "reporter") {
-    const application = await supabaseRequest(
-      `/rest/v1/reporter_applications?select=id&user_id=eq.${encodeURIComponent(userId)}&status=in.(approved,active)&limit=1`,
-      { token }
-    );
-    if (!application.response.ok) {
-      throw Object.assign(
-        new Error(apiErrorMessage(application.payload, "Reporter identity details could not be loaded for the ID card.")),
-        { statusCode: application.response.status }
-      );
+    if (Object.keys(scopeSnapshot).length) {
+      fields.coverageArea = scopeSnapshot.city_name || scopeSnapshot.coverage_name || "";
+      fields.district = scopeSnapshot.rto_code || scopeSnapshot.district_name || "";
+      fields.state = scopeSnapshot.state_name || "";
     }
-    const approvedApplication = application.payload?.[0];
-    if (approvedApplication) {
-      const [privateDetails, documents] = await Promise.all([
-        supabaseRequest(
-          `/rest/v1/reporter_application_private_details?select=emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,blood_group,coverage_area_id&application_id=eq.${encodeURIComponent(approvedApplication.id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
-          { token }
-        ),
-        supabaseRequest(
-          `/rest/v1/reporter_application_documents?select=storage_path&application_id=eq.${encodeURIComponent(approvedApplication.id)}&user_id=eq.${encodeURIComponent(userId)}&document_type=eq.profile_photo&limit=1`,
-          { token }
-        )
-      ]);
-      if (!privateDetails.response.ok || !documents.response.ok) {
-        const failed = !privateDetails.response.ok ? privateDetails : documents;
+    if (!hasDetailsSnapshot) {
+      const application = await supabaseRequest(
+        `/rest/v1/reporter_applications?select=id&user_id=eq.${encodeURIComponent(userId)}&status=in.(approved,active)&order=reviewed_at.desc.nullslast,created_at.desc&limit=1`,
+        { token }
+      );
+      if (!application.response.ok) {
         throw Object.assign(
-          new Error(apiErrorMessage(failed.payload, "Reporter ID card details could not be loaded.")),
-          { statusCode: failed.response.status }
+          new Error(apiErrorMessage(application.payload, "Reporter identity details could not be loaded for the ID card.")),
+          { statusCode: application.response.status }
         );
       }
-      const details = privateDetails.payload?.[0] || {};
-      fields.emergencyContact = details.emergency_contact_phone || "";
-      fields.bloodGroup = details.blood_group || "";
-      applicationCoverageAreaId = details.coverage_area_id || "";
-      photoPath = documents.payload?.[0]?.storage_path || "";
+      const approvedApplication = application.payload?.[0];
+      if (approvedApplication) {
+        const [privateDetails, documents] = await Promise.all([
+          supabaseRequest(
+            `/rest/v1/reporter_application_private_details?select=emergency_contact_phone,blood_group,coverage_area_id&application_id=eq.${encodeURIComponent(approvedApplication.id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+            { token }
+          ),
+          supabaseRequest(
+            `/rest/v1/reporter_application_documents?select=storage_path&application_id=eq.${encodeURIComponent(approvedApplication.id)}&user_id=eq.${encodeURIComponent(userId)}&document_type=eq.profile_photo&limit=1`,
+            { token }
+          )
+        ]);
+        if (!privateDetails.response.ok || !documents.response.ok) {
+          const failed = !privateDetails.response.ok ? privateDetails : documents;
+          throw Object.assign(
+            new Error(apiErrorMessage(failed.payload, "Reporter ID card details could not be loaded.")),
+            { statusCode: failed.response.status }
+          );
+        }
+        const details = privateDetails.payload?.[0] || {};
+        fields.emergencyContact = details.emergency_contact_phone || "";
+        fields.bloodGroup = details.blood_group || "";
+        applicationCoverageAreaId = details.coverage_area_id || "";
+        photoPath ||= documents.payload?.[0]?.storage_path || "";
+      }
     }
   } else {
-    const onboarding = await supabaseRequest(
-      `/rest/v1/staff_onboarding?select=emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,profile_photo_path&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
-      { token }
-    );
-    if (!onboarding.response.ok) {
-      throw Object.assign(
-        new Error(apiErrorMessage(onboarding.payload, "Staff ID card details could not be loaded.")),
-        { statusCode: onboarding.response.status }
+    if (!hasDetailsSnapshot) {
+      const onboarding = await supabaseRequest(
+        `/rest/v1/staff_onboarding?select=emergency_contact_phone,profile_photo_path&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+        { token }
       );
+      if (!onboarding.response.ok) {
+        throw Object.assign(
+          new Error(apiErrorMessage(onboarding.payload, "Staff ID card details could not be loaded.")),
+          { statusCode: onboarding.response.status }
+        );
+      }
+      const details = onboarding.payload?.[0] || {};
+      fields.emergencyContact = details.emergency_contact_phone || "";
+      photoPath ||= details.profile_photo_path || "";
+    } else {
+      fields.emergencyContact = detailsSnapshot.emergency_contact_phone || "";
     }
-    const details = onboarding.payload?.[0] || {};
-    fields.emergencyContact = details.emergency_contact_phone || "";
-    photoPath = details.profile_photo_path || "";
   }
 
-  const assignment = await supabaseRequest(
-    `/rest/v1/user_coverage_assignments?select=coverage_area_id,district_id,city_id,zone_id&user_id=eq.${encodeURIComponent(userId)}&valid_to=is.null&order=valid_from.desc&limit=1`,
-    { token }
-  );
-  if (!assignment.response.ok) {
-    throw Object.assign(
-      new Error(apiErrorMessage(assignment.payload, "Assigned coverage could not be loaded for the ID card.")),
-      { statusCode: assignment.response.status }
-    );
-  }
-  const assignedLocation = assignment.payload?.[0];
-  coverageAreaId = assignedLocation?.coverage_area_id
-    || applicationCoverageAreaId
-    || assignedLocation?.district_id
-    || assignedLocation?.city_id
-    || assignedLocation?.zone_id;
-
-  let locationId = coverageAreaId;
-  for (let depth = 0; locationId && depth < 8; depth += 1) {
-    const location = await supabaseRequest(
-      `/rest/v1/locations?select=id,name,location_type,parent_id&id=eq.${encodeURIComponent(locationId)}&limit=1`,
+  if (!Object.keys(scopeSnapshot).length) {
+    const assignment = await supabaseRequest(
+      `/rest/v1/user_coverage_assignments?select=coverage_area_id,district_id,city_id,zone_id&user_id=eq.${encodeURIComponent(userId)}&valid_to=is.null&order=valid_from.desc&limit=1`,
       { token }
     );
-    if (!location.response.ok) {
+    if (!assignment.response.ok) {
       throw Object.assign(
-        new Error(apiErrorMessage(location.payload, "Coverage location details could not be loaded for the ID card.")),
-        { statusCode: location.response.status }
+        new Error(apiErrorMessage(assignment.payload, "Assigned coverage could not be loaded for the ID card.")),
+        { statusCode: assignment.response.status }
       );
     }
-    const row = location.payload?.[0];
-    if (!row) break;
-    if (row.location_type === "coverage_area") fields.coverageArea = row.name || "";
-    if (row.location_type === "district") fields.district = row.name || "";
-    if (row.location_type === "state") fields.state = row.name || "";
-    locationId = row.parent_id || "";
+    const assignedLocation = assignment.payload?.[0];
+    coverageAreaId = assignedLocation?.coverage_area_id
+      || applicationCoverageAreaId
+      || assignedLocation?.district_id
+      || assignedLocation?.city_id
+      || assignedLocation?.zone_id;
+
+    let locationId = coverageAreaId;
+    for (let depth = 0; locationId && depth < 8; depth += 1) {
+      const location = await supabaseRequest(
+        `/rest/v1/locations?select=id,name,location_type,parent_id&id=eq.${encodeURIComponent(locationId)}&limit=1`,
+        { token }
+      );
+      if (!location.response.ok) {
+        throw Object.assign(
+          new Error(apiErrorMessage(location.payload, "Coverage location details could not be loaded for the ID card.")),
+          { statusCode: location.response.status }
+        );
+      }
+      const row = location.payload?.[0];
+      if (!row) break;
+      if (row.location_type === "coverage_area") fields.coverageArea = row.name || "";
+      if (row.location_type === "district") fields.district = row.name || "";
+      if (row.location_type === "state") fields.state = row.name || "";
+      locationId = row.parent_id || "";
+    }
   }
 
   if (photoPath) {
@@ -351,46 +386,52 @@ async function credentialPrintPage(credential, request, token) {
     };
   const isAuthorityLetter = credential.credential_type === "authority_letter";
   if (isAuthorityLetter) {
-    const application = await supabaseRequest(
-      `/rest/v1/reporter_applications?select=id&user_id=eq.${encodeURIComponent(credential.subject_user_id_snapshot)}&status=in.(approved,active)&limit=1`,
-      { token }
-    );
-    if (!application.response.ok) {
-      throw Object.assign(
-        new Error(apiErrorMessage(application.payload, "Reporter assignment details could not be loaded for the authority letter.")),
-        { statusCode: application.response.status }
-      );
-    }
-    const applicationId = application.payload?.[0]?.id;
-    if (applicationId) {
-      const details = await supabaseRequest(
-        `/rest/v1/reporter_application_private_details?select=coverage_area_id&application_id=eq.${encodeURIComponent(applicationId)}&user_id=eq.${encodeURIComponent(credential.subject_user_id_snapshot)}&limit=1`,
+    if (scope.state_name || scope.rto_code || scope.city_name || scope.coverage_name) {
+      cardDetails.coverageArea = scope.city_name || scope.coverage_name || "";
+      cardDetails.district = scope.rto_code || scope.district_name || "";
+      cardDetails.state = scope.state_name || "";
+    } else {
+      const application = await supabaseRequest(
+        `/rest/v1/reporter_applications?select=id&user_id=eq.${encodeURIComponent(credential.subject_user_id_snapshot)}&status=in.(approved,active)&limit=1`,
         { token }
       );
-      if (!details.response.ok) {
+      if (!application.response.ok) {
         throw Object.assign(
-          new Error(apiErrorMessage(details.payload, "Reporter coverage could not be loaded for the authority letter.")),
-          { statusCode: details.response.status }
+          new Error(apiErrorMessage(application.payload, "Reporter assignment details could not be loaded for the authority letter.")),
+          { statusCode: application.response.status }
         );
       }
-      let locationId = details.payload?.[0]?.coverage_area_id || "";
-      for (let depth = 0; locationId && depth < 8; depth += 1) {
-        const location = await supabaseRequest(
-          `/rest/v1/locations?select=id,name,location_type,parent_id&id=eq.${encodeURIComponent(locationId)}&limit=1`,
+      const applicationId = application.payload?.[0]?.id;
+      if (applicationId) {
+        const details = await supabaseRequest(
+          `/rest/v1/reporter_application_private_details?select=coverage_area_id&application_id=eq.${encodeURIComponent(applicationId)}&user_id=eq.${encodeURIComponent(credential.subject_user_id_snapshot)}&limit=1`,
           { token }
         );
-        if (!location.response.ok) {
+        if (!details.response.ok) {
           throw Object.assign(
-            new Error(apiErrorMessage(location.payload, "Reporter coverage hierarchy could not be loaded for the authority letter.")),
-            { statusCode: location.response.status }
+            new Error(apiErrorMessage(details.payload, "Reporter coverage could not be loaded for the authority letter.")),
+            { statusCode: details.response.status }
           );
         }
-        const row = location.payload?.[0];
-        if (!row) break;
-        if (row.location_type === "coverage_area") cardDetails.coverageArea = row.name || "";
-        if (row.location_type === "district") cardDetails.district = row.name || "";
-        if (row.location_type === "state") cardDetails.state = row.name || "";
-        locationId = row.parent_id || "";
+        let locationId = details.payload?.[0]?.coverage_area_id || "";
+        for (let depth = 0; locationId && depth < 8; depth += 1) {
+          const location = await supabaseRequest(
+            `/rest/v1/locations?select=id,name,location_type,parent_id&id=eq.${encodeURIComponent(locationId)}&limit=1`,
+            { token }
+          );
+          if (!location.response.ok) {
+            throw Object.assign(
+              new Error(apiErrorMessage(location.payload, "Reporter coverage hierarchy could not be loaded for the authority letter.")),
+              { statusCode: location.response.status }
+            );
+          }
+          const row = location.payload?.[0];
+          if (!row) break;
+          if (row.location_type === "coverage_area") cardDetails.coverageArea = row.name || "";
+          if (row.location_type === "district") cardDetails.district = row.name || "";
+          if (row.location_type === "state") cardDetails.state = row.name || "";
+          locationId = row.parent_id || "";
+        }
       }
     }
   }
@@ -2602,6 +2643,8 @@ function organizationModuleForAdminPath(pathname) {
       || pathname.startsWith("/api/admin/live-streams")) return "media";
   if (pathname.startsWith("/api/admin/comments")
       || pathname.startsWith("/api/admin/reports")) return "moderation";
+  if (pathname.startsWith("/api/admin/agreement-records/reporters/")
+      && method === "POST") return "reporters.manage";
   if (pathname.startsWith("/api/admin/reporter")
       || pathname.startsWith("/api/admin/staff")
       || pathname.startsWith("/api/admin/credential")
@@ -2701,6 +2744,9 @@ async function adminRoute(request, response, requestUrl, session) {
       : request.method === "GET"
         && (pathname === "/api/admin/role-agreements"
           || pathname === "/api/admin/agreement-records")
+      ? ["reporters.manage", "newsroom.people.manage"]
+      : pathname.startsWith("/api/admin/agreement-records/reporters/")
+        && request.method === "POST"
       ? ["reporters.manage", "newsroom.people.manage"]
       : pathname.endsWith("/transition")
       ? ["newsroom.articles.create", "newsroom.articles.edit",
@@ -3286,7 +3332,7 @@ async function adminRoute(request, response, requestUrl, session) {
         return;
       }
       const result = await supabaseRequest(
-        `/rest/v1/staff_credentials?select=id,subject_user_id_snapshot,credential_type,reference_code,verification_token,status,name_snapshot,role_snapshot,reporter_code_snapshot,scope_snapshot,issued_by_name_snapshot,issued_by_role_snapshot,issued_at,valid_from,valid_until,authorized_signer_name,authorized_signer_designation,return_address,service_agreement_version_snapshot,avatar_url_snapshot,member_since_snapshot&id=eq.${credentialPrintRoute[1]}&limit=1`,
+        `/rest/v1/staff_credentials?select=id,subject_user_id_snapshot,credential_type,reference_code,verification_token,status,name_snapshot,role_snapshot,reporter_code_snapshot,scope_snapshot,issued_by_name_snapshot,issued_by_role_snapshot,issued_at,valid_from,valid_until,authorized_signer_name,authorized_signer_designation,return_address,service_agreement_version_snapshot,avatar_url_snapshot,member_since_snapshot,details_snapshot,organization_snapshot&id=eq.${credentialPrintRoute[1]}&limit=1`,
         { token }
       );
       if (!result.response.ok) {
@@ -4118,7 +4164,7 @@ async function adminRoute(request, response, requestUrl, session) {
       if (requestedRole === "all" || requestedRole === "reporter") {
         requests.push(
           supabaseRequest(
-            "/rest/v1/reporter_applications?select=id,user_id,status&status=eq.approved&order=created_at.desc&limit=1000",
+            "/rest/v1/reporter_applications?select=id,user_id,status,created_at&status=in.(approved,active)&order=created_at.desc&limit=1000",
             { token }
           ).then((result) => ({ kind: "reporter-applications", result })),
           supabaseRequest(
@@ -4128,13 +4174,17 @@ async function adminRoute(request, response, requestUrl, session) {
           supabaseRequest(
             "/rest/v1/reporter_service_agreement_acceptances?select=id,issue_id,user_id,application_id,agreement_version,agreement_sha256,signer_name,accepted_at,generated_document_sha256&order=accepted_at.desc&limit=1000",
             { token }
-          ).then((result) => ({ kind: "reporter-acceptances", result }))
+          ).then((result) => ({ kind: "reporter-acceptances", result })),
+          supabaseRequest(
+            "/rest/v1/reporter_job_agreement_assignments?select=id,application_id,user_id,agreement_version_id,status,assigned_at,notified_at,accepted_at,reminder_count&order=assigned_at.desc&limit=1000",
+            { token }
+          ).then((result) => ({ kind: "reporter-assignments", result }))
         );
       }
       if (requestedRole === "all" || supportedRoles.has(requestedRole)) {
         requests.push(
           supabaseRequest(
-            "/rest/v1/staff_role_agreement_acceptances?select=id,user_id,role,agreement_version_id,agreement_version,agreement_sha256,rendered_content,rendered_sha256,accepted_at&order=accepted_at.desc&limit=1000",
+            "/rest/v1/staff_role_agreement_acceptances?select=id,user_id,role,agreement_version_id,agreement_version,agreement_sha256,rendered_content,rendered_sha256,signer_name,accepted_at&order=accepted_at.desc&limit=1000",
             { token }
           ).then((result) => ({ kind: "staff-acceptances", result })),
           supabaseRequest(
@@ -4142,7 +4192,7 @@ async function adminRoute(request, response, requestUrl, session) {
             { token }
           ).then((result) => ({ kind: "staff-onboarding", result })),
           supabaseRequest(
-            "/rest/v1/staff_role_agreement_versions?select=id,role,version,status,published_at,template_content,terms_snapshot&order=created_at.desc&limit=1000",
+            "/rest/v1/staff_role_agreement_versions?select=id,role,version,status,sha256,published_at,template_content,terms_snapshot&order=created_at.desc&limit=1000",
             { token }
           ).then((result) => ({ kind: "staff-versions", result }))
         );
@@ -4158,18 +4208,101 @@ async function adminRoute(request, response, requestUrl, session) {
       }
       const dataByKind = new Map(results.map(({ kind, result }) => [kind, result.payload || []]));
       const records = [];
+      const currentReporterAcceptanceIds = new Set();
       if (requestedRole === "all" || requestedRole === "reporter") {
         const issues = dataByKind.get("reporter-issues") || [];
         const acceptances = dataByKind.get("reporter-acceptances") || [];
+        const reporterApplications = dataByKind.get("reporter-applications") || [];
+        const reporterAssignments = dataByKind.get("reporter-assignments") || [];
         const publishedReporterJobAgreement = (dataByKind.get("staff-versions") || [])
           .find((version) => version.role === "reporter" && version.status === "published");
+        const reporterAssignmentsByUserVersion = new Map();
+        reporterAssignments.forEach((assignment) => {
+          const key = `${assignment.user_id}:${assignment.agreement_version_id}`;
+          if (!reporterAssignmentsByUserVersion.has(key)) {
+            reporterAssignmentsByUserVersion.set(key, assignment);
+          }
+        });
+        const latestReporterApplications = new Map();
+        reporterApplications.forEach((application) => {
+          if (!latestReporterApplications.has(application.user_id)) {
+            latestReporterApplications.set(application.user_id, application);
+          }
+        });
+        const applicationIds = [...latestReporterApplications.values()]
+          .map((application) => String(application.id))
+          .filter((id) => /^\d+$/.test(id));
+        if (publishedReporterJobAgreement && applicationIds.length) {
+          const reporterUserIds = [...latestReporterApplications.keys()]
+            .filter((userId) => /^[0-9a-f-]{36}$/i.test(userId));
+          const [reporterProfiles, privateDetails] = await Promise.all([
+            reporterUserIds.length
+              ? supabaseRequest(
+                `/rest/v1/profiles?select=id,email,full_name,phone&id=in.(${reporterUserIds.join(",")})`,
+                { token }
+              )
+              : Promise.resolve({ response: { ok: true }, payload: [] }),
+            supabaseRequest(
+              `/rest/v1/reporter_application_private_details?select=application_id,user_id,mobile_number,date_of_birth,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code&application_id=in.(${applicationIds.join(",")})`,
+              { token }
+            )
+          ]);
+          for (const result of [reporterProfiles, privateDetails]) {
+            if (!result.response.ok) {
+              sendJson(response, result.response.status, {
+                error: apiErrorMessage(result.payload, "Reporter agreement acceptance status could not be verified.")
+              });
+              return;
+            }
+          }
+          const reporterProfilesById = new Map(
+            (reporterProfiles.payload || []).map((profile) => [profile.id, profile])
+          );
+          const detailsByApplication = new Map(
+            (privateDetails.payload || []).map((details) => [String(details.application_id), details])
+          );
+          const staffAcceptances = dataByKind.get("staff-acceptances") || [];
+          try {
+            latestReporterApplications.forEach((application, userId) => {
+              const profile = reporterProfilesById.get(userId);
+              const details = detailsByApplication.get(String(application.id));
+              if (!profile || !details || details.user_id !== userId) return;
+              const resolvedContent = renderStaffAgreement(
+                publishedReporterJobAgreement.template_content,
+                publishedReporterJobAgreement.terms_snapshot || {},
+                {
+                  ...profile,
+                  phone: String(details.mobile_number || "").trim() || profile.phone
+                },
+                {
+                  ...details,
+                  requested_role: "reporter",
+                  staff_role_name: "Reporter"
+                }
+              );
+              const renderedSha256 = createHash("sha256")
+                .update(resolvedContent, "utf8")
+                .digest("hex");
+              const matchingAcceptance = staffAcceptances.find((acceptance) =>
+                acceptance.user_id === userId
+                && acceptance.role === "reporter"
+                && acceptance.agreement_version_id === publishedReporterJobAgreement.id
+                && acceptance.agreement_sha256 === publishedReporterJobAgreement.sha256
+                && acceptance.rendered_content === resolvedContent
+                && acceptance.rendered_sha256 === renderedSha256
+              );
+              if (matchingAcceptance) currentReporterAcceptanceIds.add(matchingAcceptance.id);
+            });
+          } catch (error) {
+            sendJson(response, 409, {
+              error: `Current Reporter agreement records could not be rendered: ${error.message}`
+            });
+            return;
+          }
+        }
         const acceptedReporterJobUsers = new Set(
           (dataByKind.get("staff-acceptances") || [])
-            .filter((acceptance) =>
-              acceptance.role === "reporter"
-              && acceptance.agreement_version_id === publishedReporterJobAgreement?.id
-              && acceptance.agreement_sha256 === publishedReporterJobAgreement?.sha256
-            )
+            .filter((acceptance) => currentReporterAcceptanceIds.has(acceptance.id))
             .map((acceptance) => acceptance.user_id)
         );
         const acceptancesByIssue = new Map(
@@ -4205,8 +4338,11 @@ async function adminRoute(request, response, requestUrl, session) {
           });
         });
         if (publishedReporterJobAgreement) {
-          (dataByKind.get("reporter-applications") || []).forEach((application) => {
+          latestReporterApplications.forEach((application) => {
             if (acceptedReporterJobUsers.has(application.user_id)) return;
+            const assignment = reporterAssignmentsByUserVersion.get(
+              `${application.user_id}:${publishedReporterJobAgreement.id}`
+            );
             records.push({
               id: `reporter-job-agreement-pending-${application.id}`,
               user_id: application.user_id,
@@ -4217,7 +4353,12 @@ async function adminRoute(request, response, requestUrl, session) {
               issued_at: publishedReporterJobAgreement.published_at,
               accepted_at: null,
               signer_name: null,
-              rendered_content: null
+              rendered_content: null,
+              assignment_id: assignment?.id || null,
+              dispatch_status: assignment?.status === "accepted"
+                ? "reacceptance_required"
+                : assignment?.status || "unassigned",
+              reminder_count: assignment?.reminder_count || 0
             });
           });
         }
@@ -4243,17 +4384,32 @@ async function adminRoute(request, response, requestUrl, session) {
         }));
         acceptances.forEach((acceptance) => {
           const acceptedVersion = versionsById.get(acceptance.agreement_version_id);
+          const currentReporterVersion = publishedByRole.get("reporter");
+          const reporterAcceptanceStatus = acceptance.role === "reporter"
+            ? currentReporterAcceptanceIds.has(acceptance.id) ? "Accepted current copy"
+              : acceptance.agreement_version_id === currentReporterVersion?.id
+                ? "Profile changed · re-acceptance needed"
+                : "Historical acceptance"
+            : "Accepted";
+          const reporterAssignment = acceptance.role === "reporter"
+            ? reporterAssignmentsByUserVersion.get(
+              `${acceptance.user_id}:${acceptance.agreement_version_id}`
+            )
+            : null;
           records.push({
             id: `staff-acceptance-${acceptance.id}`,
             user_id: acceptance.user_id,
             role: acceptance.role,
             agreement_type: "Job agreement",
             version: acceptance.agreement_version,
-            status: "Accepted",
+            status: reporterAcceptanceStatus,
             issued_at: acceptedVersion?.published_at || null,
             accepted_at: acceptance.accepted_at,
-            signer_name: null,
+            signer_name: acceptance.signer_name || null,
             rendered_content: acceptance.rendered_content,
+            assignment_id: reporterAssignment?.id || null,
+            dispatch_status: reporterAssignment?.status || null,
+            reminder_count: reporterAssignment?.reminder_count || 0,
             _agreement_version_id: acceptance.agreement_version_id,
             _rendered_sha256: acceptance.rendered_sha256
           });
@@ -4368,6 +4524,32 @@ async function adminRoute(request, response, requestUrl, session) {
         )
       );
       sendJson(response, 200, { success: true, data: visibleRecords });
+      return;
+    }
+
+    const reporterAgreementReminder = pathname.match(
+      /^\/api\/admin\/agreement-records\/reporters\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/remind$/i
+    );
+    if (reporterAgreementReminder && request.method === "POST") {
+      const result = await supabaseRequest(
+        "/rest/v1/rpc/chowk_admin_send_reporter_job_agreement_reminder",
+        {
+          method: "POST",
+          token,
+          body: { target_user: reporterAgreementReminder[1] }
+        }
+      );
+      if (!result.response.ok) {
+        sendJson(response, result.response.status, {
+          error: apiErrorMessage(result.payload, "Reporter agreement reminder could not be sent.")
+        });
+        return;
+      }
+      if (!["sent", "reminded"].includes(result.payload)) {
+        sendJson(response, 502, { error: "Reporter agreement reminder returned an unexpected result." });
+        return;
+      }
+      sendJson(response, 200, { success: true, data: { action: result.payload } });
       return;
     }
 
@@ -8286,20 +8468,17 @@ const server = http.createServer((request, response) => {
           }
           const reporterPrint = requestUrl.pathname.match(/^\/api\/reporter\/credentials\/(\d+)\/print$/);
           if (reporterPrint && request.method === "GET") {
-            const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_status", {
-              method: "POST",
-              token: session.token
-            });
+            const result = await supabaseRequest(
+              `/rest/v1/staff_credentials?select=id,subject_user_id_snapshot,credential_type,reference_code,verification_token,status,name_snapshot,role_snapshot,reporter_code_snapshot,scope_snapshot,issued_by_name_snapshot,issued_by_role_snapshot,issued_at,valid_from,valid_until,authorized_signer_name,authorized_signer_designation,return_address,service_agreement_version_snapshot,avatar_url_snapshot,member_since_snapshot,details_snapshot,organization_snapshot&id=eq.${encodeURIComponent(reporterPrint[1])}&subject_user_id_snapshot=eq.${encodeURIComponent(session.identity.id)}&status=in.(active,pending_acceptance)&limit=1`,
+              { token: session.token }
+            );
             if (!result.response.ok) {
               sendJson(response, result.response.status, {
                 error: apiErrorMessage(result.payload, "Credential could not be loaded for printing.")
               });
               return;
             }
-            const credential = (result.payload?.credentials || []).find((item) =>
-              String(item.id) === reporterPrint[1]
-                && ["active", "pending_acceptance"].includes(item.status)
-            );
+            const credential = result.payload?.[0];
             if (!credential) {
               sendJson(response, 404, { error: "An active or pending credential for this account was not found." });
               return;
@@ -8325,6 +8504,20 @@ const server = http.createServer((request, response) => {
               });
               return;
             }
+            const accessResult = await supabaseRequest(
+              "/rest/v1/rpc/chowk_user_has_active_reporter_access",
+              {
+                method: "POST",
+                token: session.token,
+                body: { target_user: session.identity.id }
+              }
+            );
+            if (!accessResult.response.ok) {
+              sendJson(response, accessResult.response.status, {
+                error: apiErrorMessage(accessResult.payload, "Reporter newsroom access could not be verified.")
+              });
+              return;
+            }
             let data = result.payload;
             if (data?.application) {
               const application = { ...data.application };
@@ -8337,7 +8530,7 @@ const server = http.createServer((request, response) => {
             if (applicationId) {
               const [privateDetails, documents, reviewRequests] = await Promise.all([
                 supabaseRequest(
-                  `/rest/v1/reporter_application_private_details?select=mobile_number,verified_mobile_number,mobile_number_verified_at,date_of_birth,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${encodeURIComponent(applicationId)}&limit=1`,
+                  `/rest/v1/reporter_application_private_details?select=mobile_number,verified_mobile_number,mobile_number_verified_at,mobile_number_verified_by,date_of_birth,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${encodeURIComponent(applicationId)}&limit=1`,
                   { token: session.token }
                 ),
                 supabaseRequest(
@@ -8372,7 +8565,10 @@ const server = http.createServer((request, response) => {
                 }
               };
             }
-            sendJson(response, 200, { success: true, data });
+            sendJson(response, 200, {
+              success: true,
+              data: { ...data, active_reporter_access: accessResult.payload === true }
+            });
             return;
           }
           if (requestUrl.pathname === "/api/reporter/applications" && request.method === "POST") {
@@ -8661,16 +8857,17 @@ const server = http.createServer((request, response) => {
               sendJson(response, 403, { error: "Only an approved reporter can review the staff agreement." });
               return;
             }
-            const [agreementResult, profileResult, reporterDetailsResult, acceptanceResult] = await Promise.all([
+            const [agreementResult, profileResult, reporterDetailsResult, acceptanceResult, assignmentResult] = await Promise.all([
               supabaseRequest("/rest/v1/staff_role_agreement_versions?select=id,role,version,template_content,terms_snapshot,sha256,published_at&role=eq.reporter&status=eq.published&order=published_at.desc&limit=1", { token: session.token }),
               supabaseRequest(`/rest/v1/profiles?select=full_name,email,phone&id=eq.${encodeURIComponent(session.identity.id)}&limit=1`, { token: session.token }),
               supabaseRequest(
                 `/rest/v1/reporter_application_private_details?select=mobile_number,date_of_birth,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code&application_id=eq.${encodeURIComponent(application.id)}&user_id=eq.${encodeURIComponent(session.identity.id)}&limit=1`,
                 { token: session.token }
               ),
-              supabaseRequest(`/rest/v1/staff_role_agreement_acceptances?select=id,agreement_version_id,agreement_version,agreement_sha256,rendered_content,rendered_sha256,accepted_at&user_id=eq.${encodeURIComponent(session.identity.id)}&role=eq.reporter&order=accepted_at.desc&limit=1`, { token: session.token })
+              supabaseRequest(`/rest/v1/staff_role_agreement_acceptances?select=id,agreement_version_id,agreement_version,agreement_sha256,rendered_content,rendered_sha256,accepted_at&user_id=eq.${encodeURIComponent(session.identity.id)}&role=eq.reporter&order=accepted_at.desc&limit=1`, { token: session.token }),
+              supabaseRequest(`/rest/v1/reporter_job_agreement_assignments?select=id,agreement_version_id,status,assigned_at,notified_at&user_id=eq.${encodeURIComponent(session.identity.id)}&order=assigned_at.desc&limit=100`, { token: session.token })
             ]);
-            for (const result of [agreementResult, profileResult, reporterDetailsResult, acceptanceResult]) {
+            for (const result of [agreementResult, profileResult, reporterDetailsResult, acceptanceResult, assignmentResult]) {
               if (!result.response.ok) {
                 sendJson(response, result.response.status, {
                   error: apiErrorMessage(result.payload, "The Reporter job agreement could not be loaded.")
@@ -8681,6 +8878,14 @@ const server = http.createServer((request, response) => {
             const agreement = agreementResult.payload?.[0];
             if (!agreement) {
               sendJson(response, 404, { error: "No Reporter job agreement is published yet." });
+              return;
+            }
+            const assignment = (assignmentResult.payload || []).find((item) =>
+              item.agreement_version_id === agreement.id
+              && item.status !== "superseded"
+            );
+            if (!assignment) {
+              sendJson(response, 409, { error: "The current Reporter job agreement has not been assigned to your account yet." });
               return;
             }
             const profile = profileResult.payload?.[0];
@@ -8710,6 +8915,7 @@ const server = http.createServer((request, response) => {
               const renderedSha256 = createHash("sha256").update(resolvedContent, "utf8").digest("hex");
               const acceptance = (acceptanceResult.payload || []).find((item) =>
                 item.agreement_version_id === agreement.id
+                && item.agreement_sha256 === agreement.sha256
                 && item.rendered_content === resolvedContent
                 && item.rendered_sha256 === renderedSha256
               );
@@ -8725,6 +8931,9 @@ const server = http.createServer((request, response) => {
                     rendered_sha256: renderedSha256,
                     accepted: Boolean(acceptance),
                     acceptance_id: acceptance?.id || null,
+                    assignment_id: assignment.id,
+                    assigned_at: assignment.assigned_at,
+                    notified_at: assignment.notified_at,
                     name_edit_allowed: session.identity.role === "subscriber"
                       && !(acceptanceResult.payload || []).length,
                     accepted_at: acceptance?.accepted_at || null

@@ -17,6 +17,8 @@ const validateHeadline = require("../public/headline-validation");
 const { validateAssetRegistration, validateAssetMetadataChanges } = require("./newsroom-assets");
 const { decodeArticleReportProof, validateArticleReport } = require("./article-report-validation");
 const { AdminNotificationHub } = require("./admin-notification-hub");
+const { listActiveCategories } = require("./prisma-database");
+const { prismaPostgrestRequest, rememberVerifiedToken } = require("./prisma-postgrest");
 
 const host = process.env.HOST || "0.0.0.0";
 const port = Number(process.env.PORT) || 3000;
@@ -626,6 +628,23 @@ function supabaseConfig() {
 async function supabaseRequest(endpoint, options = {}) {
   const { url, key } = supabaseConfig();
   const auditContext = requestContext.getStore();
+  if (endpoint.startsWith("/rest/v1/")) {
+    const result = await prismaPostgrestRequest(endpoint, options, {
+      url,
+      apiKey: key,
+      requestContext: auditContext || {}
+    });
+    const text = await result.text();
+    let payload = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        throw new Error(`Prisma returned an invalid response (HTTP ${result.status}).`);
+      }
+    }
+    return { response: result, payload };
+  }
   const headers = {
     apikey: key,
     Authorization: `Bearer ${options.token || key}`,
@@ -970,6 +989,7 @@ async function getIdentity(token, { requireConfirmedEmail = false } = {}) {
   if (response.status === 401 || response.status === 403) return null;
   if (!response.ok) throw new Error(apiErrorMessage(payload, `Supabase Auth returned HTTP ${response.status}.`));
   if (typeof payload?.id !== "string") return null;
+  rememberVerifiedToken(token, payload);
   if (requireConfirmedEmail && !payload.email_confirmed_at && !payload.confirmed_at) return null;
 
   const query = new URLSearchParams({
@@ -2698,7 +2718,8 @@ async function adminRoute(request, response, requestUrl, session) {
         ? {
           success: true,
           data: inbox.payload,
-          realtime_available: adminNotificationHub.isAvailable()
+          realtime_available: adminNotificationHub.isAvailable(),
+          delivery_health: adminNotificationHub.getHealth()
         }
         : { error: apiErrorMessage(inbox.payload, "Admin notifications could not be loaded.") });
       return;
@@ -7708,13 +7729,11 @@ const server = http.createServer((request, response) => {
           sendJson(response, 404, { error: "The newsroom module is currently disabled." });
           return;
         }
-        const result = await supabaseRequest("/rest/v1/categories?select=id,name,slug,icon_key&is_active=eq.true&order=name.asc");
-        sendJson(response, result.response.status, result.response.ok
-          ? { success: true, data: result.payload }
-          : { error: apiErrorMessage(result.payload, "Categories could not be loaded.") });
+        const categories = await listActiveCategories();
+        sendJson(response, 200, { success: true, data: categories });
       } catch (error) {
-        console.error("Supabase categories request failed:", error.message);
-        sendJson(response, 503, { error: "News categories are unavailable. Check Supabase configuration and schema." });
+        console.error("Prisma categories request failed:", error.message);
+        sendJson(response, 503, { error: "News categories are unavailable. Check database configuration and schema." });
       }
     })();
     return;

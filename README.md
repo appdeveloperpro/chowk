@@ -6,7 +6,7 @@ the old Chowk API.
 
 ## Local setup
 
-Requires Node.js 18 or newer.
+Requires Node.js 20.19 or newer.
 
 1. Copy `.env.example` to `.env`.
 2. In Supabase, open **Project Settings → API Keys** and copy the Project URL
@@ -23,11 +23,19 @@ Requires Node.js 18 or newer.
    The service-role key is required for staff invitations and permanent admin
    user deletion. Keep it in the server environment only; never expose it to
    browser code or commit it to Git. Normal database requests continue to use
-   the publishable/anon key with PostgreSQL RLS. `DATABASE_URL` is used only
-   for PostgreSQL `LISTEN` delivery of admin notifications; use the same
-   Supabase project's **Session pooler** connection string (port `5432`), not
-   the transaction pooler. If it is unset or unavailable, the inbox remains
-   usable and checks for new notifications every 30 seconds.
+   the publishable/anon key with PostgreSQL RLS. App table and SQL-function
+   requests now run through Prisma Client using the server-only `DATABASE_URL`,
+   which must target the same Supabase project's **Session pooler** (port
+   `5432`), not the transaction pooler. Prisma sets the authenticated database
+   role and verified JWT claims for each transaction so Supabase RLS continues
+   to apply. Supabase Auth and Storage continue to use Supabase services.
+   Local development uses the same live backend, so local write operations
+   affect production data. The connection also supports PostgreSQL `LISTEN`
+   delivery of admin notifications; if it is unavailable, the inbox falls back
+   to 30-second refreshes and live review queue refresh and stale-item reminders
+   are disabled.
+   The local app reads `DATABASE_URL` from `.env`; if it is not set there, it
+   falls back to `.env.prisma`.
 
 3. Keep database changes in `supabase/migrations`. The Node.js server never
    applies schema changes at startup; use the protected GitHub Actions workflow
@@ -436,7 +444,11 @@ key and authenticated user tokens.
   and story reports. Recipient routing follows admin permissions and reporter
   review locations. PostgreSQL session-pooler delivery provides live updates;
   the inbox falls back to 30-second refreshes if that connection is unavailable.
-  Apply migration `0109_admin_notifications.sql` before using it.
+  Review queues keep per-user refresh generations for recovery after a missed
+  event. Submissions still awaiting review after 24 hours receive one reminder
+  per item; the worker retries every five minutes and its health is shown in
+  the admin inbox. Apply migrations `0109_admin_notifications.sql` and
+  `0110_admin_queue_reliability.sql` before using these features.
 - People administration is organized around Applications, Directory,
   Agreements, Credentials, and Coverage. Applications separates reporter
   intake from newsroom-role onboarding; the directory combines active newsroom
@@ -755,10 +767,12 @@ The app's runtime environment remains separate: `.env` is ignored by Git.
 `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` must be set in Hostinger's
 private application environment before deployment.
 Set `DATABASE_URL` there as a server-only connection to the same Supabase
-project's **Session pooler** (port `5432`) to enable live admin notifications.
-The application still uses Supabase REST for normal data requests; this
-connection is only for PostgreSQL `LISTEN`. Without it, notifications use
-30-second inbox refreshes.
+project's **Session pooler** (port `5432`) to enable live admin notifications,
+live queue refresh, stale-review reminders, and Prisma-backed app data. Normal
+table and SQL-function requests use Prisma against this same database;
+Supabase Auth and Storage remain on Supabase. Without `DATABASE_URL`, Prisma
+app-data requests are unavailable, notifications use 30-second inbox refreshes,
+and reminder checks are disabled.
 
 ## Environment and deployment
 
@@ -780,50 +794,52 @@ transaction-pooler URL. Do not upload `.env` or commit it to Git.
 
 ## Local development with Docker
 
-Use the Supabase CLI to run the same database, Auth, and Storage services
-locally; Compose runs the Node app against that local stack. Docker Desktop
-must be running before starting the local Supabase services.
+The default local app configuration connects to the live Supabase project so
+local development can inspect the same data as production. Docker Desktop must
+be running. Local Auth and Storage requests also use the configured Supabase
+project; local actions can therefore affect production Auth, Storage, and
+database data. Use a dedicated test project instead if production writes are
+not intended.
 Redis is intentionally not included: the current app has no Redis-backed
 cache, session store, or job worker requirement. Add it when a concrete use
 case and its failure/retry behavior are defined.
 
 1. Install dependencies with `npm ci`.
-2. Start the local Supabase stack with `npm run supabase:start`. The checked-in
-   migrations build the local schema; this does not copy production data.
-3. Run `npm run supabase:status` and copy the local API URL and keys into a
-   copy of `.env.docker.example` named `.env.docker`. Keep these local values
-   separate from the existing `.env`; `.env.docker` is ignored by Git. Its
-   example `DATABASE_URL` targets the local Supabase database for realtime
-   notification testing.
-4. Start the app with `docker compose up --build`, then open
+2. Copy `.env.docker.example` to `.env.docker` and set the production
+   Supabase URL, publishable key, server-only service-role key, and Session
+   pooler `DATABASE_URL`. Keep credentials out of Git; `.env.docker` is
+   ignored. All Supabase settings must belong to the same project; never reuse
+   a service-role key from a different project. The service-role key stays
+   server-side and is required for staff invitations and permanent admin user
+   deletion.
+3. Start the app with `docker compose up --build`, then open
    `http://localhost:3001`. Set `CHOWK_LOCAL_APP_PORT` in the shell if you
    need a different host port; the container always listens on port 3000.
-5. Stop the app with `docker compose down` and the local Supabase stack with
-   `npm run supabase:stop`.
+4. Stop the app with `docker compose down`. The local Supabase CLI stack remains
+   available for isolated testing, but it is not the default data source for
+   this live-data setup.
 
-The Prisma CLI requires Node.js 20.19 or newer; the current app runtime
-requirement remains unchanged. Default Prisma commands are pinned to the local
-Supabase database, so they cannot silently target production. To introspect the
-local migrated database, run:
+The Prisma CLI requires Node.js 20.19 or newer. Generate and validate the
+Prisma client/schema with:
 
 ```powershell
-npm run prisma:pull
+npm run prisma:generate
 npm run prisma:validate
-npm run prisma:diff
 ```
 
-`prisma db pull` reads PostgreSQL metadata and updates `prisma/schema.prisma`;
-it does not apply changes to the database. `prisma:diff` checks that the
-Prisma-supported local schema still matches the generated model. The local pull
-includes both `public` and Supabase's `auth` schema because `public.profiles`
-references `auth.users`. It intentionally excludes Supabase-managed schemas
-such as `storage`, `realtime`, and `vault`; those remain under Supabase's
-services and SQL migrations, not Prisma. Prisma warns that it does not fully
-represent RLS and cannot model PostgreSQL's column-specific `ON DELETE SET
-NULL` actions; those behaviors must remain in reviewed SQL migrations. No
-Prisma migration baseline has been established. Do not run `prisma migrate dev`
-or `prisma migrate deploy` until a verified baseline and a single migration
-authority are deliberately established.
+The app's table and SQL-function data paths now use Prisma Client directly.
+Existing request helpers retain their PostgREST-shaped inputs for compatibility,
+but `/rest/v1` app-data requests are executed against PostgreSQL through Prisma;
+they are not sent to Supabase REST. Auth and Storage remain on Supabase. SQL
+migrations remain necessary for RLS policies, functions, triggers, and
+Auth/Storage integration. Prisma introspection and schema comparison are
+read-only; do not run `prisma migrate dev` or `prisma migrate deploy` against
+the live database until a verified migration baseline and migration-authority
+transition are established.
+Migration `0111_public_article_rls_helper_access.sql` must be applied through
+the existing migration workflow before anonymous article listings can use the
+Prisma connection; it restores the helper permission required by the existing
+published-article RLS policy.
 
 To compare against the live Supabase schema, copy `.env.prisma.example` to
 `.env.prisma` and set `DATABASE_URL` to the `chowk-news-prod` **Session pooler**

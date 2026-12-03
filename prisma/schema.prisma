@@ -538,6 +538,9 @@ model users {
 
   @@index([instance_id])
   @@index([is_anonymous])
+  @@index([created_at(sort: Desc)], map: "idx_users_created_at_desc")
+  @@index([email], map: "idx_users_email")
+  @@index([last_sign_in_at(sort: Desc)], map: "idx_users_last_sign_in_at_desc")
   @@schema("auth")
 }
 
@@ -948,7 +951,7 @@ model hr_employee_assignments {
   hr_employees_hr_employee_assignments_employee_idTohr_employees                                              hr_employees              @relation("hr_employee_assignments_employee_idTohr_employees", fields: [employee_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   hr_employees_hr_employee_assignments_employee_id_organization_idTohr_employees                              hr_employees              @relation("hr_employee_assignments_employee_id_organization_idTohr_employees", fields: [employee_id, organization_id], references: [id, organization_id], onDelete: Cascade, onUpdate: NoAction, map: "hr_employee_assignments_employee_scope_fkey")
   hr_employees_hr_employee_assignments_manager_employee_idTohr_employees                                      hr_employees?             @relation("hr_employee_assignments_manager_employee_idTohr_employees", fields: [manager_employee_id], references: [id], onUpdate: NoAction)
-  hr_employees_hr_employee_assignments_manager_employee_id_organization_idTohr_employees                      hr_employees?             @relation("hr_employee_assignments_manager_employee_id_organization_idTohr_employees", fields: [manager_employee_id, organization_id], references: [id, organization_id], onDelete: SetNull, onUpdate: NoAction, map: "hr_employee_assignments_manager_scope_fkey")
+  hr_employees_hr_employee_assignments_manager_employee_id_organization_idTohr_employees                      hr_employees?             @relation("hr_employee_assignments_manager_employee_id_organization_idTohr_employees", fields: [manager_employee_id, organization_id], references: [id, organization_id], onDelete: NoAction, onUpdate: NoAction, map: "hr_employee_assignments_manager_scope_fkey")
   organizations                                                                                               organizations             @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
   hr_positions_hr_employee_assignments_position_idTohr_positions                                              hr_positions?             @relation("hr_employee_assignments_position_idTohr_positions", fields: [position_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   hr_positions_hr_employee_assignments_position_id_organization_idTohr_positions                              hr_positions?             @relation("hr_employee_assignments_position_id_organization_idTohr_positions", fields: [position_id, organization_id], references: [id, organization_id], onDelete: NoAction, onUpdate: NoAction, map: "hr_employee_assignments_position_scope_fkey")
@@ -973,8 +976,8 @@ model hr_employees {
   updated_at                                                                                        DateTime                          @default(now()) @db.Timestamptz(6)
   organization_id                                                                                   String                            @default(dbgenerated("'00000000-0000-4000-8000-000000000066'::uuid")) @db.Uuid
   hr_department_head_appointments                                                                   hr_department_head_appointments[]
-  hr_employee_assignments_hr_employee_assignments_employee_idTohr_employees                         hr_employee_assignments[]         @relation("hr_employee_assignments_employee_idTohr_employees")
-  hr_employee_assignments_hr_employee_assignments_employee_id_organization_idTohr_employees         hr_employee_assignments[]         @relation("hr_employee_assignments_employee_id_organization_idTohr_employees")
+  hr_employee_assignments_hr_employee_assignments_employee_idTohr_employees                         hr_employee_assignments[]          @relation("hr_employee_assignments_employee_idTohr_employees")
+  hr_employee_assignments_hr_employee_assignments_employee_id_organization_idTohr_employees         hr_employee_assignments[]          @relation("hr_employee_assignments_employee_id_organization_idTohr_employees")
   hr_employee_assignments_hr_employee_assignments_manager_employee_idTohr_employees                 hr_employee_assignments[]         @relation("hr_employee_assignments_manager_employee_idTohr_employees")
   hr_employee_assignments_hr_employee_assignments_manager_employee_id_organization_idTohr_employees hr_employee_assignments[]         @relation("hr_employee_assignments_manager_employee_id_organization_idTohr_employees")
   profiles_hr_employees_created_byToprofiles                                                        profiles?                         @relation("hr_employees_created_byToprofiles", fields: [created_by], references: [id], onUpdate: NoAction)
@@ -1028,7 +1031,7 @@ model hr_policy_documents {
   hr_departments_hr_policy_documents_department_idTohr_departments                                        hr_departments?            @relation("hr_policy_documents_department_idTohr_departments", fields: [department_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   hr_departments_hr_policy_documents_department_id_organization_idTohr_departments                        hr_departments?            @relation("hr_policy_documents_department_id_organization_idTohr_departments", fields: [department_id, organization_id], references: [id, organization_id], onDelete: NoAction, onUpdate: NoAction, map: "hr_policy_documents_department_scope_fkey")
   organizations                                                                                           organizations              @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
-  hr_policy_versions_hr_policy_versions_policy_idTohr_policy_documents                                    hr_policy_versions[]       @relation("hr_policy_versions_policy_idTohr_policy_documents")
+  hr_policy_versions_hr_policy_versions_policy_idTohr_policy_documents                                    hr_policy_versions?        @relation("hr_policy_versions_policy_idTohr_policy_documents")
   hr_policy_versions_hr_policy_versions_policy_id_organization_idTohr_policy_documents                    hr_policy_versions[]       @relation("hr_policy_versions_policy_id_organization_idTohr_policy_documents")
 
   @@unique([id, organization_id], map: "hr_policy_documents_id_organization_uidx")
@@ -1537,28 +1540,29 @@ model organization_modules {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model organization_people {
-  id                                                                                                      String                              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organization_id                                                                                         String                              @db.Uuid
-  person_id                                                                                               String                              @db.Uuid
-  relationship_type                                                                                       String
-  status                                                                                                  String
-  source_type                                                                                             String                              @default("admin")
-  source_id                                                                                               String?
-  starts_at                                                                                               DateTime                            @default(now()) @db.Timestamptz(6)
-  ends_at                                                                                                 DateTime?                           @db.Timestamptz(6)
-  created_by                                                                                              String?                             @db.Uuid
-  created_at                                                                                              DateTime                            @default(now()) @db.Timestamptz(6)
-  updated_at                                                                                              DateTime                            @default(now()) @db.Timestamptz(6)
-  access_role_id                                                                                          String?                             @db.Uuid
-  department_id                                                                                           String?                             @db.Uuid
-  organization_access_roles_organization_people_access_role_idToorganization_access_roles                 organization_access_roles?          @relation("organization_people_access_role_idToorganization_access_roles", fields: [access_role_id], references: [id], onUpdate: NoAction)
-  organization_access_roles_organization_people_access_role_id_organization_idToorganization_access_roles organization_access_roles?          @relation("organization_people_access_role_id_organization_idToorganization_access_roles", fields: [access_role_id, organization_id], references: [id, organization_id], onDelete: NoAction, onUpdate: NoAction, map: "organization_people_access_role_scope_fkey")
-  profiles_organization_people_created_byToprofiles                                                       profiles?                           @relation("organization_people_created_byToprofiles", fields: [created_by], references: [id], onUpdate: NoAction)
-  hr_departments_organization_people_department_idTohr_departments                                        hr_departments?                     @relation("organization_people_department_idTohr_departments", fields: [department_id], references: [id], onUpdate: NoAction)
-  hr_departments_organization_people_department_id_organization_idTohr_departments                        hr_departments?                     @relation("organization_people_department_id_organization_idTohr_departments", fields: [department_id, organization_id], references: [id, organization_id], onDelete: NoAction, onUpdate: NoAction, map: "organization_people_department_scope_fkey")
-  organizations                                                                                           organizations                       @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
-  profiles_organization_people_person_idToprofiles                                                        profiles                            @relation("organization_people_person_idToprofiles", fields: [person_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  organization_people_access_events                                                                       organization_people_access_events[]
+  id                                                                                                       String                              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organization_id                                                                                          String                              @db.Uuid
+  person_id                                                                                                String                              @db.Uuid
+  relationship_type                                                                                        String
+  status                                                                                                   String
+  source_type                                                                                              String                              @default("admin")
+  source_id                                                                                                String?
+  starts_at                                                                                                DateTime                            @default(now()) @db.Timestamptz(6)
+  ends_at                                                                                                  DateTime?                           @db.Timestamptz(6)
+  created_by                                                                                               String?                             @db.Uuid
+  created_at                                                                                               DateTime                            @default(now()) @db.Timestamptz(6)
+  updated_at                                                                                               DateTime                            @default(now()) @db.Timestamptz(6)
+  access_role_id                                                                                           String?                             @db.Uuid
+  department_id                                                                                            String?                             @db.Uuid
+  organization_access_roles_organization_people_access_role_idToorganization_access_roles                  organization_access_roles?          @relation("organization_people_access_role_idToorganization_access_roles", fields: [access_role_id], references: [id], onUpdate: NoAction)
+  organization_access_roles_organization_people_access_role_id_organization_idToorganization_access_roles  organization_access_roles?          @relation("organization_people_access_role_id_organization_idToorganization_access_roles", fields: [access_role_id, organization_id], references: [id, organization_id], onDelete: NoAction, onUpdate: NoAction, map: "organization_people_access_role_scope_fkey")
+  profiles_organization_people_created_byToprofiles                                                        profiles?                           @relation("organization_people_created_byToprofiles", fields: [created_by], references: [id], onUpdate: NoAction)
+  hr_departments_organization_people_department_idTohr_departments                                         hr_departments?                     @relation("organization_people_department_idTohr_departments", fields: [department_id], references: [id], onUpdate: NoAction)
+  hr_departments_organization_people_department_id_organization_idTohr_departments                         hr_departments?                     @relation("organization_people_department_id_organization_idTohr_departments", fields: [department_id, organization_id], references: [id, organization_id], onDelete: NoAction, onUpdate: NoAction, map: "organization_people_department_scope_fkey")
+  organizations                                                                                            organizations                       @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
+  profiles_organization_people_person_idToprofiles                                                         profiles                            @relation("organization_people_person_idToprofiles", fields: [person_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  organization_people_access_events_organization_people_access_events_relationship_idToorganization_people organization_people_access_events[] @relation("organization_people_access_events_relationship_idToorganization_people")
+  organization_people_access_events                                                                        organization_people_access_events[]
 
   @@unique([id, organization_id], map: "organization_people_id_organization_uidx")
   @@unique([organization_id, person_id, relationship_type], map: "organization_people_one_current_relationship_idx", where: raw("(ends_at IS NULL)"))
@@ -1587,7 +1591,8 @@ model organization_people_access_events {
   hr_departments_organization_people_access_events_previous_department_id_organization_idTohr_departments                 hr_departments?            @relation("organization_people_access_events_previous_department_id_organization_idTohr_departments", fields: [previous_department_id, organization_id], references: [id, organization_id], onUpdate: NoAction, map: "organization_people_access_events_previous_department_scope_fke")
   organization_access_roles_organization_people_access_events_previous_role_idToorganization_access_roles                 organization_access_roles? @relation("organization_people_access_events_previous_role_idToorganization_access_roles", fields: [previous_role_id], references: [id], onUpdate: NoAction)
   organization_access_roles_organization_people_access_events_previous_role_id_organization_idToorganization_access_roles organization_access_roles? @relation("organization_people_access_events_previous_role_id_organization_idToorganization_access_roles", fields: [previous_role_id, organization_id], references: [id, organization_id], onUpdate: NoAction, map: "organization_people_access_events_previous_role_scope_fkey")
-  organization_people                                                                                                     organization_people?       @relation(fields: [relationship_id, organization_id], references: [id, organization_id], onDelete: SetNull, onUpdate: NoAction, map: "organization_people_access_events_relationship_scope_fkey")
+  organization_people_organization_people_access_events_relationship_idToorganization_people                              organization_people?       @relation("organization_people_access_events_relationship_idToorganization_people", fields: [relationship_id], references: [id], onUpdate: NoAction)
+  organization_people                                                                                                     organization_people?       @relation(fields: [relationship_id, organization_id], references: [id, organization_id], onUpdate: NoAction, map: "organization_people_access_events_relationship_scope_fkey")
 
   @@index([organization_id, relationship_id, created_at(sort: Desc)], map: "organization_people_access_events_organization_idx")
   @@schema("public")
@@ -1775,7 +1780,7 @@ model organization_workflow_instances {
   updated_by                                                                                                                      String?                          @db.Uuid
   created_at                                                                                                                      DateTime                         @default(now()) @db.Timestamptz(6)
   updated_at                                                                                                                      DateTime                         @default(now()) @db.Timestamptz(6)
-  organization_workflow_approvals_organization_workflow_approvals_instance_idToorganization_workflow_instances                    organization_workflow_approvals[] @relation("organization_workflow_approvals_instance_idToorganization_workflow_instances")
+  organization_workflow_approvals_organization_workflow_approvals_instance_idToorganization_workflow_instances                    organization_workflow_approvals? @relation("organization_workflow_approvals_instance_idToorganization_workflow_instances")
   organization_workflow_approvals_organization_workflow_approvals_instance_id_organization_idToorganization_workflow_instances    organization_workflow_approvals[] @relation("organization_workflow_approvals_instance_id_organization_idToorganization_workflow_instances")
   organization_workflow_events_organization_workflow_events_instance_idToorganization_workflow_instances                          organization_workflow_events[]   @relation("organization_workflow_events_instance_idToorganization_workflow_instances")
   organization_workflow_events_organization_workflow_events_instance_id_organization_idToorganization_workflow_instances          organization_workflow_events[]   @relation("organization_workflow_events_instance_id_organization_idToorganization_workflow_instances")
@@ -1883,7 +1888,7 @@ model organization_workflows {
   organization_workflow_instances_organization_workflow_instances_workflow_id_organization_idToorganization_workflows     organization_workflow_instances[]   @relation("organization_workflow_instances_workflow_id_organization_idToorganization_workflows")
   organization_workflow_instances_organization_workflow_instances_workflow_idToorganization_workflows                     organization_workflow_instances[]   @relation("organization_workflow_instances_workflow_idToorganization_workflows")
   organization_workflow_states_organization_workflow_states_workflow_id_organization_idToorganization_workflows           organization_workflow_states[]      @relation("organization_workflow_states_workflow_id_organization_idToorganization_workflows")
-  organization_workflow_states_organization_workflow_states_workflow_idToorganization_workflows                           organization_workflow_states[]      @relation("organization_workflow_states_workflow_idToorganization_workflows")
+  organization_workflow_states_organization_workflow_states_workflow_idToorganization_workflows                           organization_workflow_states?       @relation("organization_workflow_states_workflow_idToorganization_workflows")
   organization_workflow_transitions_organization_workflow_transitions_workflow_id_organization_idToorganization_workflows organization_workflow_transitions[] @relation("organization_workflow_transitions_workflow_id_organization_idToorganization_workflows")
   organization_workflow_transitions_organization_workflow_transitions_workflow_idToorganization_workflows                 organization_workflow_transitions[] @relation("organization_workflow_transitions_workflow_idToorganization_workflows")
   profiles                                                                                                                profiles?                           @relation(fields: [created_by], references: [id], onUpdate: NoAction)

@@ -11,6 +11,7 @@
     "supabase:start": "supabase start",
     "supabase:status": "supabase status",
     "supabase:stop": "supabase stop",
+    "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:pull": "prisma db pull",
     "prisma:diff": "prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code",
@@ -18,10 +19,12 @@
     "prisma:diff:remote": "prisma migrate diff --config prisma.remote.config.ts --from-config-datasource --to-schema prisma/schema.prisma --exit-code"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19"
   },
   "dependencies": {
     "@fontsource/noto-sans-devanagari": "^5.3.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "cropperjs": "^2.3.1",
     "dotenv": "^18.0.9",
     "pdfkit": "^0.20.2",

@@ -924,8 +924,7 @@ function renderApplicationForm(action, existing = null) {
       input.addEventListener("change", () => {
         const file = input.files?.[0];
         if (!file) return;
-        if (file.size > 5 * 1024 * 1024
-            || !["image/jpeg", "image/png", "application/pdf"].includes(file.type)) {
+        if (file.size > 5 * 1024 * 1024) {
           input.setCustomValidity("Choose a JPG, PNG or PDF document no larger than 5 MB.");
           input.reportValidity();
           input.value = "";
@@ -1851,9 +1850,7 @@ function renderTargetedReporterResubmission(application) {
         let file = input.files?.[0];
         if (field === "profile_photo" && file) file = await cropper.file();
         if (!file) throw new Error(`Upload the requested ${fieldLabels[field] || field} document.`);
-        if (file.size > 5 * 1024 * 1024
-            || !["image/jpeg", "image/png", "application/pdf"].includes(file.type)
-            || (field === "profile_photo" && file.type === "application/pdf")) {
+        if (file.size > 5 * 1024 * 1024) {
           throw new Error("Choose a supported JPG, PNG or PDF file no larger than 5 MB.");
         }
         showProgressMessage(`Uploading ${fieldLabels[field] || field}…`);

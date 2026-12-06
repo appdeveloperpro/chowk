@@ -17,6 +17,7 @@ const {
 const validateHeadline = require("../public/headline-validation");
 const { validateAssetRegistration, validateAssetMetadataChanges } = require("./newsroom-assets");
 const { decodeArticleReportProof, validateArticleReport } = require("./article-report-validation");
+const { inspectReporterApplicationDocument } = require("./reporter-application-documents");
 const { AdminNotificationHub } = require("./admin-notification-hub");
 const { listActiveCategories } = require("./prisma-database");
 const { prismaPostgrestRequest, rememberVerifiedToken } = require("./prisma-postgrest");
@@ -1487,11 +1488,7 @@ async function uploadReporterApplicationDocument(body, userId, token) {
   if (!/^[0-9a-f-]{36}$/i.test(userId) || !documentTypes.has(body.document_type)) {
     throw Object.assign(new Error("Choose a valid reporter application document type."), { statusCode: 400 });
   }
-  const allowedMimeTypes = body.document_type === "profile_photo"
-    ? new Set(["image/jpeg", "image/png"])
-    : new Set(["image/jpeg", "image/png", "application/pdf"]);
-  if (typeof body.mime_type !== "string" || !allowedMimeTypes.has(body.mime_type)
-      || typeof body.file_base64 !== "string"
+  if (typeof body.file_base64 !== "string"
       || body.file_base64.length > Math.ceil(5 * 1024 * 1024 / 3) * 4 + 4
       || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(body.file_base64)) {
     throw Object.assign(new Error("Choose a supported JPG, PNG or PDF file no larger than 5 MB."), { statusCode: 400 });
@@ -1500,18 +1497,14 @@ async function uploadReporterApplicationDocument(body, userId, token) {
   if (!file.length || file.length > 5 * 1024 * 1024) {
     throw Object.assign(new Error("The document must be no larger than 5 MB."), { statusCode: 400 });
   }
-  const isJpeg = file.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
-  const isPng = file.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  const isPdf = file.subarray(0, 5).toString("ascii") === "%PDF-";
-  if ((body.mime_type === "image/jpeg" && !isJpeg)
-      || (body.mime_type === "image/png" && !isPng)
-      || (body.mime_type === "application/pdf" && !isPdf)
-      || (body.document_type === "profile_photo" && !isJpeg && !isPng)) {
-    throw Object.assign(new Error("The file contents do not match the selected document type."), { statusCode: 400 });
+  const format = inspectReporterApplicationDocument(body.document_type, file);
+  if (!format) {
+    const message = body.document_type === "profile_photo"
+      ? "The profile photo contents must be a JPG or PNG image."
+      : "The document contents must be an actual JPG, PNG or PDF file. Renaming a file does not convert its format.";
+    throw Object.assign(new Error(message), { statusCode: 400 });
   }
-  const extension = body.mime_type === "image/jpeg" ? "jpg"
-    : body.mime_type === "image/png" ? "png" : "pdf";
-  const objectPath = `applications/${userId}/${body.document_type}/${randomUUID()}.${extension}`;
+  const objectPath = `applications/${userId}/${body.document_type}/${randomUUID()}.${format.extension}`;
   const { url, key } = supabaseConfig();
   const encodedPath = objectPath.split("/").map(encodeURIComponent).join("/");
   const result = await fetch(`${url}/storage/v1/object/chowk-reporter-applications/${encodedPath}`, {
@@ -1519,7 +1512,7 @@ async function uploadReporterApplicationDocument(body, userId, token) {
     headers: {
       apikey: key,
       Authorization: `Bearer ${token || key}`,
-      "Content-Type": body.mime_type,
+      "Content-Type": format.mimeType,
       "x-upsert": "false"
     },
     body: file,
@@ -1536,7 +1529,7 @@ async function uploadReporterApplicationDocument(body, userId, token) {
   return {
     document_type: body.document_type,
     storage_path: objectPath,
-    mime_type: body.mime_type,
+    mime_type: format.mimeType,
     sha256: createHash("sha256").update(file).digest("hex")
   };
 }
@@ -4395,6 +4388,7 @@ async function adminRoute(request, response, requestUrl, session) {
       const dataByKind = new Map(results.map(({ kind, result }) => [kind, result.payload || []]));
       const records = [];
       const currentReporterAcceptanceIds = new Set();
+      const reporterAssignmentsByUserVersion = new Map();
       if (requestedRole === "all" || requestedRole === "reporter") {
         const issues = dataByKind.get("reporter-issues") || [];
         const acceptances = dataByKind.get("reporter-acceptances") || [];
@@ -4402,7 +4396,6 @@ async function adminRoute(request, response, requestUrl, session) {
         const reporterAssignments = dataByKind.get("reporter-assignments") || [];
         const publishedReporterJobAgreement = (dataByKind.get("staff-versions") || [])
           .find((version) => version.role === "reporter" && version.status === "published");
-        const reporterAssignmentsByUserVersion = new Map();
         reporterAssignments.forEach((assignment) => {
           const key = `${assignment.user_id}:${assignment.agreement_version_id}`;
           if (!reporterAssignmentsByUserVersion.has(key)) {

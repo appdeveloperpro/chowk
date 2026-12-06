@@ -252,6 +252,14 @@ test("people's agreements lists approved reporters waiting on the published job 
   assert.match(adminDashboard, /including reporters awaiting the current published wording/);
 });
 
+test("people's agreements keeps Reporter dispatch state in scope for accepted records", () => {
+  const recordsSetup = server.match(
+    /const currentReporterAcceptanceIds = new Set\(\);\s*([\s\S]*?)if \(requestedRole === "all" \|\| requestedRole === "reporter"\)/
+  )?.[1];
+  assert.match(recordsSetup || "", /const reporterAssignmentsByUserVersion = new Map\(\)/);
+  assert.match(server, /reporterAssignmentsByUserVersion\.get\(\s*`\$\{acceptance\.user_id\}:\$\{acceptance\.agreement_version_id\}`/);
+});
+
 test("reporter agreement rendering and acceptance use the applicant's submitted details", () => {
   assert.match(server, /reporter_application_private_details\?select=mobile_number,date_of_birth,permanent_address_line1/);
   assert.match(server, /\.\.\.reporterDetails,\s*requested_role: "reporter"/);

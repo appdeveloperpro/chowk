@@ -21,17 +21,30 @@ function response(status, payload, headers = {}) {
 
 function errorResponse(error, status = 400) {
   const code = error.code || error.meta?.code;
-  const message = error.code?.startsWith("PGRST")
-    ? error.message
-    : status === 400
-      ? "The database request is invalid."
-      : status === 403
-        ? "The database request was denied."
-        : status === 404
-          ? "The requested database record or function was not found."
-          : status === 409
-            ? "A conflicting record prevents this operation."
-            : "The database request could not be completed.";
+  const databaseCode = error.meta?.driverAdapterError?.cause?.code || error.meta?.code || error.code;
+  const databaseMessage = error.meta?.driverAdapterError?.cause?.message
+    || error.meta?.message
+    || error.message
+    || "";
+  let message;
+  if (error.code?.startsWith("PGRST")) {
+    message = error.message;
+  } else if (databaseCode === "23514"
+      && /Agreement contains an unknown placeholder:\s*\{\{company\./.test(databaseMessage)) {
+    message = "The database agreement renderer is missing organization personalization. Apply migration 0121_reporter_agreement_organization_details.sql, then reload and try again.";
+  } else if (databaseCode === "23514" && /The reviewed agreement copy changed/.test(databaseMessage)) {
+    message = "The agreement changed after it was loaded. Refresh the page, review the current copy, and accept it again.";
+  } else if (status === 400) {
+    message = "The database request is invalid.";
+  } else if (status === 403) {
+    message = "The database request was denied.";
+  } else if (status === 404) {
+    message = "The requested database record or function was not found.";
+  } else if (status === 409) {
+    message = "A conflicting record prevents this operation.";
+  } else {
+    message = "The database request could not be completed.";
+  }
   return response(status, {
     code: code || "PGRST",
     message
@@ -699,6 +712,7 @@ async function prismaPostgrestRequest(endpoint, options, { url, apiKey, requestC
 }
 
 module.exports = {
+  errorResponse,
   executeRpcRequest,
   prismaPostgrestRequest,
   rememberVerifiedToken,

@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { executeRpcRequest, statusForError, tableQuery } = require("../src/prisma-postgrest");
+const { errorResponse, executeRpcRequest, statusForError, tableQuery } = require("../src/prisma-postgrest");
 const { modelsByTable } = require("../src/prisma-schema");
 
 test("Prisma RPC serializes JSONB arrays before binding them", async () => {
@@ -107,6 +107,26 @@ test("Prisma adapter SQL permission errors retain their HTTP 403 status", () => 
     code: "P2039",
     meta: { driverAdapterError: { cause: { code: "42501" } } }
   }), 403);
+});
+
+test("agreement acceptance conflicts identify missing organization rendering migrations", async () => {
+  const response = errorResponse({
+    code: "P2010",
+    meta: {
+      driverAdapterError: {
+        cause: {
+          code: "23514",
+          message: "Agreement contains an unknown placeholder: {{company.legal_name}}"
+        }
+      }
+    }
+  }, 409);
+
+  assert.equal(response.status, 409);
+  assert.equal(
+    (await response.json()).message,
+    "The database agreement renderer is missing organization personalization. Apply migration 0121_reporter_agreement_organization_details.sql, then reload and try again."
+  );
 });
 
 test("Reporter workflow tables and credential snapshot fields are exposed to PostgREST", () => {

@@ -43,8 +43,10 @@ test("Reporter submission validates bank details, consent and all required docum
   assert.match(reporter, /accountNumberConfirm\.required = bankFieldsRequired/);
   assert.match(reporter, /bankStepIsActive && bankAccountConfirmationRequired\(\) && !matches/);
   assert.match(reporter, /form\.noValidate = true/);
-  assert.match(reporter, /const validateApplicationSteps = \(\) => \{[\s\S]*?for \(let index = 0; index < steps\.length; index \+= 1\)/);
+  assert.match(reporter, /validateApplicationSteps = \(\) => \{[\s\S]*?for \(let index = 0; index < steps\.length; index \+= 1\)/);
   assert.match(reporter, /activeStep = index;\s*updateSteps\(\);\s*invalidField\.reportValidity\(\)/);
+  assert.match(reporter, /let bankAccountConfirmationRequired;[\s\S]*?bankAccountConfirmationRequired = \(\) =>/);
+  assert.match(reporter, /let validateApplicationSteps;[\s\S]*?validateApplicationSteps = \(\) =>/);
   const controlValidator = reporter.match(/function reporterControlError\(control\) \{[\s\S]*?\n\}/)?.[0];
   assert.ok(controlValidator);
   assert.doesNotMatch(controlValidator, /bank_account_number_confirm/);

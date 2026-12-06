@@ -688,6 +688,11 @@ function renderApplicationForm(action, existing = null) {
     field.append(instruction);
   };
 
+  let bankAccountConfirmationRequired;
+  let validateAccountNumber;
+  let returnToBankAccountConfirmation;
+  let validateApplicationSteps;
+
   {
     const profileStep = addStep("Personal details", "Confirm your account details and provide the information needed to contact you safely.");
     const accountSummary = element("div", "reporter-account-summary reporter-field-full");
@@ -974,9 +979,9 @@ function renderApplicationForm(action, existing = null) {
     const accountNumberConfirm = addField(documentsStep, "Confirm bank account number", "bank_account_number_confirm", "text", existing?.private_details?.bank_account_number || "", { minLength: 6, maxLength: 24, autocomplete: "off" });
     accountNumberConfirm.inputMode = "numeric";
     accountNumberConfirm.pattern = "[0-9 ]{6,29}";
-    const bankAccountConfirmationRequired = () =>
+    bankAccountConfirmationRequired = () =>
       !resubmitting || requestedFields.has("bank_account_number");
-    const validateAccountNumber = () => {
+    validateAccountNumber = () => {
       const matches = accountNumber.value.replace(/\s/g, "") === accountNumberConfirm.value.replace(/\s/g, "");
       const bankStepIsActive = steps[activeStep]?.contains(accountNumberConfirm) === true;
       accountNumberConfirm.setCustomValidity(
@@ -1082,7 +1087,7 @@ function renderApplicationForm(action, existing = null) {
       nextButton.hidden = activeStep === steps.length - 1;
       submit.hidden = activeStep !== steps.length - 1;
     };
-    const returnToBankAccountConfirmation = () => {
+    returnToBankAccountConfirmation = () => {
       summary.hidden = true;
       const stepIndex = steps.findIndex((step) => step.contains(accountNumberConfirm));
       if (stepIndex >= 0) {
@@ -1107,7 +1112,7 @@ function renderApplicationForm(action, existing = null) {
       if (invalidField) invalidField.reportValidity();
       return !invalidField;
     };
-    const validateApplicationSteps = () => {
+    validateApplicationSteps = () => {
       const bankFieldsRequired = bankAccountConfirmationRequired();
       accountNumber.required = bankFieldsRequired;
       accountNumberConfirm.required = bankFieldsRequired;

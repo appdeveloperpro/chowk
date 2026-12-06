@@ -984,9 +984,11 @@ function renderApplicationForm(action, existing = null) {
     const validateAccountNumber = () => {
       const matches = accountNumber.value.replace(/\s/g, "") === accountNumberConfirm.value.replace(/\s/g, "");
       accountNumberConfirm.setCustomValidity(matches ? "" : "Bank account numbers do not match.");
+      return matches;
     };
     accountNumber.addEventListener("input", validateAccountNumber);
     accountNumberConfirm.addEventListener("input", validateAccountNumber);
+    validateAccountNumber();
     const ifsc = addField(documentsStep, "IFSC code", "bank_ifsc", "text", "", { minLength: 11, maxLength: 11, autocomplete: "off" });
     ifsc.value = existing?.private_details?.bank_ifsc || "";
     ifsc.pattern = "[A-Za-z]{4}0[A-Za-z0-9]{6}";
@@ -1075,7 +1077,28 @@ function renderApplicationForm(action, existing = null) {
       nextButton.hidden = activeStep === steps.length - 1;
       submit.hidden = activeStep !== steps.length - 1;
     };
+    const bankAccountConfirmationRequired = () =>
+      !resubmitting || requestedFields.has("bank_account_number");
+    const returnToBankAccountConfirmation = () => {
+      summary.hidden = true;
+      const stepIndex = steps.findIndex((step) => step.contains(accountNumberConfirm));
+      if (stepIndex >= 0) {
+        activeStep = stepIndex;
+        updateSteps();
+        accountNumberConfirm.setCustomValidity("Bank account numbers do not match.");
+        accountNumberConfirm.focus();
+        accountNumberConfirm.reportValidity();
+      }
+      showMessage("Bank account numbers do not match. Re-enter both numbers and try again.");
+      applicationPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
     const validateCurrentStep = () => {
+      if (steps[activeStep].contains(accountNumberConfirm)
+          && bankAccountConfirmationRequired()
+          && !validateAccountNumber()) {
+        accountNumberConfirm.reportValidity();
+        return false;
+      }
       const invalidField = [...steps[activeStep].querySelectorAll("input, select, textarea")]
         .find((field) => !field.checkValidity());
       if (invalidField) invalidField.reportValidity();
@@ -1309,6 +1332,10 @@ function renderApplicationForm(action, existing = null) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (bankAccountConfirmationRequired() && !validateAccountNumber()) {
+      returnToBankAccountConfirmation();
+      return;
+    }
     if (!validateLastStep()) return;
     if (summary.hidden) {
       const values = new FormData(form);
@@ -1479,6 +1506,9 @@ function renderApplicationForm(action, existing = null) {
       showMessage(cleanupWarnings.length
         ? `${error.message} ${cleanupWarnings.join(" ")}`
         : error.message);
+      if (error.message === "Bank account numbers do not match.") {
+        returnToBankAccountConfirmation();
+      }
     } finally {
       submit.disabled = false;
       submit.textContent = resubmitting ? "Confirm and resubmit" : "Confirm and submit";

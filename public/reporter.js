@@ -151,18 +151,10 @@ function reporterControlError(control) {
       return "Enter experience between 0 and 80 years.";
     }
   }
-  if (control.name === "bank_account_number_confirm" && value) {
-    const accountNumber = control.form?.elements.bank_account_number;
-    if (accountNumber
-        && accountNumber.value.replace(/\s/g, "") !== rawValue.replace(/\s/g, "")) {
-      return "Bank account numbers do not match.";
-    }
-  }
   return [
     "emergency_contact_name", "father_first_name", "father_last_name",
     "bank_account_holder", "mobile_number", "emergency_contact_phone",
-    "emergency_contact_relationship", "date_of_birth", "experience_years",
-    "bank_account_number_confirm"
+    "emergency_contact_relationship", "date_of_birth", "experience_years"
   ].includes(control.name) ? "" : null;
 }
 
@@ -981,9 +973,16 @@ function renderApplicationForm(action, existing = null) {
     const accountNumberConfirm = addField(documentsStep, "Confirm bank account number", "bank_account_number_confirm", "text", existing?.private_details?.bank_account_number || "", { minLength: 6, maxLength: 24, autocomplete: "off" });
     accountNumberConfirm.inputMode = "numeric";
     accountNumberConfirm.pattern = "[0-9 ]{6,29}";
+    const bankAccountConfirmationRequired = () =>
+      !resubmitting || requestedFields.has("bank_account_number");
     const validateAccountNumber = () => {
       const matches = accountNumber.value.replace(/\s/g, "") === accountNumberConfirm.value.replace(/\s/g, "");
-      accountNumberConfirm.setCustomValidity(matches ? "" : "Bank account numbers do not match.");
+      const bankStepIsActive = steps[activeStep]?.contains(accountNumberConfirm) === true;
+      accountNumberConfirm.setCustomValidity(
+        bankStepIsActive && bankAccountConfirmationRequired() && !matches
+          ? "Bank account numbers do not match."
+          : ""
+      );
       return matches;
     };
     accountNumber.addEventListener("input", validateAccountNumber);
@@ -1073,12 +1072,15 @@ function renderApplicationForm(action, existing = null) {
         progress.children[index].classList.toggle("is-active", index === activeStep);
         progress.children[index].classList.toggle("is-complete", index < activeStep);
       });
+      const bankStepIsActive = steps[activeStep]?.contains(accountNumberConfirm) === true;
+      const bankFieldsRequired = bankStepIsActive && bankAccountConfirmationRequired();
+      accountNumber.required = bankFieldsRequired;
+      accountNumberConfirm.required = bankFieldsRequired;
+      validateAccountNumber();
       backButton.hidden = activeStep === 0;
       nextButton.hidden = activeStep === steps.length - 1;
       submit.hidden = activeStep !== steps.length - 1;
     };
-    const bankAccountConfirmationRequired = () =>
-      !resubmitting || requestedFields.has("bank_account_number");
     const returnToBankAccountConfirmation = () => {
       summary.hidden = true;
       const stepIndex = steps.findIndex((step) => step.contains(accountNumberConfirm));

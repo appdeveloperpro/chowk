@@ -40,6 +40,11 @@ test("Reporter submission validates bank details, consent and all required docum
   assert.match(reporter, /bank_account_number_confirmation: String\(values\.get\("bank_account_number_confirm"\)/);
   assert.match(reporter, /steps\[activeStep\]\.contains\(accountNumberConfirm\)[\s\S]*?validateAccountNumber\(\)/);
   assert.match(reporter, /bankAccountConfirmationRequired\(\) && !validateAccountNumber\(\)[\s\S]*?returnToBankAccountConfirmation\(\)/);
+  assert.match(reporter, /accountNumberConfirm\.required = bankFieldsRequired/);
+  assert.match(reporter, /bankStepIsActive && bankAccountConfirmationRequired\(\) && !matches/);
+  const controlValidator = reporter.match(/function reporterControlError\(control\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(controlValidator);
+  assert.doesNotMatch(controlValidator, /bank_account_number_confirm/);
 });
 
 test("requested Reporter resubmissions validate only requested fields and documents", () => {

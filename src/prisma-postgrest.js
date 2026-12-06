@@ -37,16 +37,24 @@ function response(status, payload, headers = {}) {
 }
 
 function databaseErrorCode(error) {
-  return error.meta?.driverAdapterError?.cause?.code || error.meta?.code || error.code;
+  return error.meta?.driverAdapterError?.cause?.originalCode
+    || error.meta?.driverAdapterError?.cause?.code
+    || error.meta?.code
+    || error.code;
+}
+
+function databaseErrorMessage(error) {
+  return error.meta?.driverAdapterError?.cause?.originalMessage
+    || error.meta?.driverAdapterError?.cause?.message
+    || error.meta?.message
+    || error.message
+    || "";
 }
 
 function errorResponse(error, status = 400) {
   const code = error.code || error.meta?.code;
   const databaseCode = databaseErrorCode(error);
-  const databaseMessage = error.meta?.driverAdapterError?.cause?.message
-    || error.meta?.message
-    || error.message
-    || "";
+  const databaseMessage = databaseErrorMessage(error);
   let message;
   if (error.code?.startsWith("PGRST")) {
     message = error.message;
@@ -693,10 +701,7 @@ async function executeRpcRequest(transaction, functionName, body) {
 function statusForError(error) {
   if (error.status) return error.status;
   const code = databaseErrorCode(error);
-  const databaseMessage = error.meta?.driverAdapterError?.cause?.message
-    || error.meta?.message
-    || error.message
-    || "";
+  const databaseMessage = databaseErrorMessage(error);
   if (code === "23514"
       && safeValidationMessages.some((safeMessage) => databaseMessage.includes(safeMessage))) return 400;
   if (code === "PGRST202") return 404;

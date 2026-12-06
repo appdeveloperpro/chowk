@@ -118,8 +118,12 @@ test("Prisma adapter SQL permission errors retain their HTTP 403 status", () => 
 test("Prisma adapter diagnostics use the underlying PostgreSQL error code", () => {
   assert.equal(databaseErrorCode({
     code: "P2010",
-    meta: { driverAdapterError: { cause: { code: "P0002" } } }
+    meta: { driverAdapterError: { cause: { originalCode: "P0002" } } }
   }), "P0002");
+  assert.equal(statusForError({
+    code: "P2010",
+    meta: { driverAdapterError: { cause: { originalCode: "42501" } } }
+  }), 403);
 });
 
 test("Prisma adapter exposes only the underlying database code for server failures", async () => {
@@ -141,14 +145,34 @@ test("Prisma adapter exposes only the underlying database code for server failur
   assert.doesNotMatch(JSON.stringify(payload), /private database details/);
 });
 
+test("Prisma adapter error responses use the driver original code and message", async () => {
+  const error = {
+    code: "P2010",
+    meta: {
+      driverAdapterError: {
+        cause: {
+          originalCode: "42P10",
+          originalMessage: "ERROR: no unique or exclusion constraint matching the ON CONFLICT specification"
+        }
+      }
+    }
+  };
+  const response = errorResponse(error, statusForError(error));
+  const payload = await response.json();
+
+  assert.equal(response.status, 500);
+  assert.equal(payload.database_code, "42P10");
+  assert.equal(payload.message, "The database request could not be completed.");
+});
+
 test("Prisma adapter exposes safe PostgreSQL validation messages instead of generic server errors", async () => {
   const error = {
     code: "P2010",
     meta: {
       driverAdapterError: {
         cause: {
-          code: "22023",
-          message: "ERROR: Choose an active Coverage Area within the selected District"
+          originalCode: "22023",
+          originalMessage: "ERROR: Choose an active Coverage Area within the selected District"
         }
       }
     }
@@ -168,8 +192,8 @@ test("known Reporter location constraint failures are returned as actionable cli
     meta: {
       driverAdapterError: {
         cause: {
-          code: "23514",
-          message: "ERROR: Choose a Coverage Area within the selected District"
+          originalCode: "23514",
+          originalMessage: "ERROR: Choose a Coverage Area within the selected District"
         }
       }
     }
@@ -186,8 +210,8 @@ test("agreement acceptance conflicts identify missing organization rendering mig
     meta: {
       driverAdapterError: {
         cause: {
-          code: "23514",
-          message: "Agreement contains an unknown placeholder: {{company.legal_name}}"
+          originalCode: "23514",
+          originalMessage: "Agreement contains an unknown placeholder: {{company.legal_name}}"
         }
       }
     }

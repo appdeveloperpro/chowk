@@ -173,7 +173,7 @@ test("Reporter job agreement starter renders reporter identity fields dynamicall
       permanent_address_district: "Sample District",
       permanent_address_state: "Sample State",
       permanent_address_postal_code: "000000",
-      date_of_birth: "1990-01-01"
+      date_of_birth: "1990-01-01T00:00:00.000Z"
     },
     {
       is_verified: true,
@@ -194,6 +194,7 @@ test("Reporter job agreement starter renders reporter identity fields dynamicall
   assert.match(resolved, /Example Media Private Limited/);
   assert.match(resolved, /10 News Road, Sample City/);
   assert.match(resolved, /1990-01-01/);
+  assert.doesNotMatch(resolved, /1990-01-01T/);
   assert.match(resolved, /Verified organization profile/);
   assert.doesNotMatch(resolved, /\{\{(?:staff|company|terms)\./);
   assert.doesNotMatch(resolved, /\[[^\]]+\]/);

@@ -67,6 +67,7 @@ function staffAgreementValues(profile, onboarding, organization = {}) {
     onboarding.permanent_address_state,
     onboarding.permanent_address_postal_code
   ].map((value) => String(value || "").trim()).filter(Boolean).join(", ");
+  const dateOfBirth = String(onboarding.date_of_birth || "").match(/^\d{4}-\d{2}-\d{2}/)?.[0] || "";
   const verifiedOrganization = organization.is_verified === true;
   const companyValue = (key, fallback) => {
     const value = String(organization[key] || "").replace(/^ +| +$/g, "");
@@ -84,7 +85,7 @@ function staffAgreementValues(profile, onboarding, organization = {}) {
     "staff.district": onboarding.permanent_address_district || "",
     "staff.state": onboarding.permanent_address_state || "",
     "staff.postal_code": onboarding.permanent_address_postal_code || "",
-    "staff.date_of_birth": onboarding.date_of_birth || "",
+    "staff.date_of_birth": dateOfBirth,
     "company.legal_name": companyValue("legal_name", "Publisher legal identity pending verification"),
     "company.trade_name": companyValue("trade_name", "Chowk News (platform brand)"),
     "company.entity_type": companyValue("entity_type", "Pending verification"),

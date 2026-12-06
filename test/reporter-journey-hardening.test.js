@@ -13,6 +13,7 @@ const server = read("../src/server.js");
 const migration = read("../supabase/migrations/0112_reporter_journey_reliability.sql");
 const reporterSchema = read("../supabase/migrations/0038_reporter_parent_and_permanent_address.sql");
 const notificationDeduplicationMigration = read("../supabase/migrations/0122_reporter_notification_deduplication.sql");
+const acceptanceCopyUniqueRepairMigration = read("../supabase/migrations/0123_reporter_acceptance_copy_unique_repair.sql");
 
 test("editing either password clears stale confirmation validity", () => {
   assert.match(auth, /form\.elements\.password\.addEventListener\("input", \(\) => \{\s*form\.elements\.confirmPassword\.setCustomValidity\(""\)/);
@@ -119,6 +120,18 @@ test("Reporter agreement errors surface a safe database error-code reference", (
     database_code: "42703"
   }), " (error code: 42703)");
   assert.equal(databaseErrorReference({ code: "INVALID" }), "");
+  assert.match(server, /accepted\.response\.status >= 409[\s\S]*?databaseErrorReference\(accepted\.payload\)/);
+});
+
+test("Reporter acceptance retains copies by rendered hash rather than blocking a new application copy", () => {
+  assert.match(
+    acceptanceCopyUniqueRepairMigration,
+    /create unique index if not exists staff_role_agreement_acceptance_copy_unique_idx[\s\S]*?user_id, role, agreement_version_id, rendered_sha256[\s\S]*?where rendered_sha256 is not null/i
+  );
+  assert.match(
+    acceptanceCopyUniqueRepairMigration,
+    /drop constraint if exists staff_role_agreement_acceptances_user_id_role_agreement_version_id_key/
+  );
 });
 
 test("drafts expire after 90 days and have a scheduled cleanup function", () => {

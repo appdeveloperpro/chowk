@@ -84,7 +84,7 @@ function errorResponse(error, status = 400) {
     code: code || "PGRST",
     message
   };
-  if (status >= 500
+  if (status >= 409
       && databaseCode !== code
       && typeof databaseCode === "string"
       && /^[A-Z0-9]{5}$/.test(databaseCode)) {

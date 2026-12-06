@@ -9438,7 +9438,7 @@ const server = http.createServer((request, response) => {
               accepted.payload,
               "The Reporter job agreement could not be accepted."
             );
-            const errorReference = accepted.response.status >= 500
+            const errorReference = accepted.response.status >= 409
               ? databaseErrorReference(accepted.payload)
               : "";
             sendJson(response, accepted.response.status, accepted.response.ok

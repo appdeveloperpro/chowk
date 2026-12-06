@@ -165,6 +165,21 @@ test("Prisma adapter error responses use the driver original code and message", 
   assert.equal(payload.message, "The database request could not be completed.");
 });
 
+test("Prisma adapter exposes the original database code for conflict responses", async () => {
+  const response = errorResponse({
+    code: "P2010",
+    meta: {
+      driverAdapterError: {
+        cause: { originalCode: "23505", originalMessage: "duplicate key value violates unique constraint" }
+      }
+    }
+  }, 409);
+  const payload = await response.json();
+
+  assert.equal(payload.database_code, "23505");
+  assert.equal(payload.message, "A conflicting record prevents this operation.");
+});
+
 test("Prisma adapter exposes safe PostgreSQL validation messages instead of generic server errors", async () => {
   const error = {
     code: "P2010",

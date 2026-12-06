@@ -19,6 +19,7 @@ let options = null;
 let reporterData = null;
 let reporterJobAgreement = null;
 let reporterJobAgreementError = "";
+let reporterOtpSentFor = "";
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -1906,6 +1907,80 @@ function dataItem(label, value, code = false) {
   return item;
 }
 
+function renderReporterMobileOtp(application) {
+  if (!["approved", "active"].includes(application.status)) return;
+  const panel = element("section", "reporter-onboarding-step");
+  panel.append(element("h3", "", "Mobile number · SMS OTP"));
+  const digits = String(application.private_details?.mobile_number || "").replace(/\D/g, "");
+  const mobileHint = digits.length >= 4 ? `+91 ••••••${digits.slice(-4)}` : "your application mobile number";
+  const agreementAccepted = reporterJobAgreement?.accepted === true;
+  if (reporterData.mobile_otp_verified === true) {
+    panel.append(element("span", "reporter-status-pill active", "Verified by OTP"));
+    panel.append(element("p", "reporter-card-copy", `${mobileHint} was verified by SMS OTP.`));
+  } else if (!agreementAccepted) {
+    panel.append(element(
+      "p",
+      "reporter-card-copy",
+      "Accept the current Reporter job agreement before requesting an SMS verification code."
+    ));
+  } else {
+    panel.append(element(
+      "p",
+      "reporter-card-copy",
+      `Verify ${mobileHint} by SMS OTP. Administrator confirmation alone does not activate this requirement. Resending is limited to once every 60 seconds.`
+    ));
+    const send = element(
+      "button",
+      "reporter-button secondary",
+      reporterOtpSentFor === String(application.id) ? "Resend OTP" : "Send OTP"
+    );
+    send.type = "button";
+    send.addEventListener("click", async () => {
+      send.disabled = true;
+      try {
+        const result = await request("/api/reporter/mobile-otp/send", "POST", {});
+        reporterOtpSentFor = String(application.id);
+        showMessage(result.message || "A verification code was sent to your application mobile number.", true);
+        renderStatus();
+      } catch (error) {
+        showMessage(error.message);
+        send.disabled = false;
+      }
+    });
+    panel.append(send);
+    if (reporterOtpSentFor === String(application.id)) {
+      const form = element("form", "staff-agreement-form");
+      const code = addField(form, "SMS verification code", "code", "text", "", {
+        minLength: 6,
+        maxLength: 6,
+        pattern: "[0-9]{6}",
+        inputMode: "numeric",
+        autocomplete: "one-time-code"
+      });
+      code.required = true;
+      const verify = element("button", "reporter-button", "Verify mobile number");
+      verify.type = "submit";
+      form.append(verify);
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        verify.disabled = true;
+        try {
+          await request("/api/reporter/mobile-otp/verify", "POST", { code: code.value.trim() });
+          reporterOtpSentFor = "";
+          showMessage("Your application mobile number is verified by SMS OTP.", true);
+          await loadReporterDesk();
+        } catch (error) {
+          showMessage(error.message);
+        } finally {
+          verify.disabled = false;
+        }
+      });
+      panel.append(form);
+    }
+  }
+  statusPanel.append(panel);
+}
+
 function renderReporterJobAgreement(application) {
   if (!["approved", "active"].includes(application.status)) return;
   const agreement = reporterJobAgreement;
@@ -2071,11 +2146,7 @@ function renderStatus() {
       && credential.valid_from <= today
       && credential.valid_until >= today
   );
-  const privateDetails = application?.private_details || {};
-  const mobileVerified = Boolean(privateDetails.mobile_number
-    && privateDetails.mobile_number === privateDetails.verified_mobile_number
-    && privateDetails.mobile_number_verified_at
-    && privateDetails.mobile_number_verified_by);
+  const mobileVerified = reporterData.mobile_otp_verified === true;
   const acceptedCurrentJobAgreement = Boolean(reporterJobAgreement?.accepted);
   const hasReporterAccess = reporterData.active_reporter_access === true;
   if (!application && !reporter) {
@@ -2120,13 +2191,13 @@ function renderStatus() {
             : ["approved", "active"].includes(application.status) ? "Your action" : "After approval"
       },
       {
-        label: "Mobile check",
+        label: "Mobile OTP",
         state: isRejected ? "not-applicable"
           : mobileVerified ? "complete"
             : ["approved", "active"].includes(application.status) ? "current" : "waiting",
         detail: isRejected ? "Not applicable"
-          : mobileVerified ? "Confirmed"
-            : ["approved", "active"].includes(application.status) ? "Admin check" : "After review"
+          : mobileVerified ? "Verified"
+            : ["approved", "active"].includes(application.status) ? "Your action" : "After approval"
       },
       {
         label: "Authority letter",
@@ -2159,6 +2230,7 @@ function renderStatus() {
       timeline.append(item);
     });
     statusPanel.append(timeline);
+    renderReporterMobileOtp(application);
     const statusLabel = {
       pending: "Under review",
       needs_information: "Action needed",
@@ -2271,23 +2343,20 @@ function renderStatus() {
         "p",
         "reporter-next-step",
         identity?.role === "subscriber"
-          ? "Your account remains a subscriber until you accept the current Reporter job agreement, an administrator confirms your mobile number, and you acknowledge a valid authority letter issued for your assigned area."
-          : "Your application is approved, but reporter access requires acceptance of the current Reporter job agreement, admin confirmation of your mobile number, and acknowledgement of a valid authority letter."
-      ));
-      statusPanel.append(element(
-        "p",
-        "reporter-card-copy",
-        mobileVerified
-          ? `Your mobile number was confirmed on ${formatDate(privateDetails.mobile_number_verified_at)}.`
-          : "An administrator must confirm your application mobile number before credentials can be issued."
+          ? "Your account remains a subscriber until you accept the current Reporter job agreement, verify your application mobile by SMS OTP, and acknowledge a valid authority letter issued for your assigned area."
+          : "Your application is approved. Reporter access requires the current Reporter job agreement, SMS OTP verification of your application mobile, and acknowledgement of a valid authority letter."
       ));
     } else if (application.status === "active") {
       statusPanel.append(element(
         "p",
-        activeAuthority ? "reporter-next-step success" : "reporter-next-step",
-        activeAuthority
-          ? "Your valid authority letter was acknowledged and reporter access is active."
-          : "Reporter access is active, but no currently valid authority letter was found. Contact an administrator to review your credential."
+        hasReporterAccess ? "reporter-next-step success" : "reporter-next-step",
+        hasReporterAccess
+          ? "Your valid authority letter is acknowledged and reporter access is active."
+          : !mobileVerified
+            ? "Reporter access is blocked until you verify the current application mobile number by SMS OTP."
+            : activeAuthority
+              ? "Your reporter onboarding is incomplete. Contact an administrator to review your access."
+              : "No currently valid acknowledged authority letter was found. Contact an administrator to review your credential."
       ));
     } else if (application.status === "pending") {
       statusPanel.append(element("p", "reporter-next-step", "No action is needed now. Your account remains a subscriber while your application is reviewed."));
@@ -2337,16 +2406,41 @@ function renderCredentials() {
   }
   credentials.forEach((credential) => {
     let displayStatus = currentCredentialStatus(credential);
-    const onboardingPending = identity.role === "subscriber"
-      && reporterData.application?.status === "approved"
-      && credentials.some((item) =>
-        item.credential_type === "authority_letter" && item.status === "pending_acceptance"
+    if (credential.role === "reporter"
+        && ["active", "pending_acceptance"].includes(displayStatus)) {
+      const scope = credential.scope || credential.scope_snapshot || {};
+      const reporterCode = reporterData.reporter?.reporter_code || "";
+      const credentialReporterCode = credential.reporter_code_snapshot || credential.reporter_code || "";
+      const assignmentMatches = reporterData.reporter?.assignments?.some((assignment) =>
+        !assignment.effective_to
+          && assignment.state_name === scope.state_name
+          && assignment.rto_code === scope.rto_code
+          && assignment.position_code === (
+            scope.reporter_position_code
+              || scope.reporter_type_code
+              || scope.reporter_designation_code
+          )
       );
-    if (displayStatus === "active"
-        && onboardingPending
-        && credential.credential_type === "id_card"
-        && credential.role === "reporter") {
-      displayStatus = "pending_acceptance";
+      const reporterPrerequisites = reporterJobAgreement?.accepted === true
+        && reporterData.mobile_otp_verified === true
+        && reporterCode
+        && reporterCode === credentialReporterCode
+        && assignmentMatches;
+      if (credential.credential_type === "id_card") {
+        displayStatus = reporterData.active_reporter_access === true && assignmentMatches
+          ? "active"
+          : reporterPrerequisites ? "pending_acceptance" : "inactive";
+      } else if (credential.credential_type === "authority_letter") {
+        displayStatus = credential.status === "active"
+            && credential.acknowledged_at
+            && reporterData.active_reporter_access === true
+            && assignmentMatches
+            && reporterCode === credentialReporterCode
+          ? "active"
+          : credential.status === "pending_acceptance" && reporterPrerequisites
+            ? "pending_acceptance"
+            : "inactive";
+      }
     }
     const card = element("article", "reporter-credential");
     const header = element("div", "reporter-credential-header");
@@ -2390,7 +2484,7 @@ function renderCredentials() {
     verify.target = "_blank";
     verify.rel = "noopener noreferrer";
     actions.append(verify);
-    if (["active", "pending_acceptance"].includes(credential.status)) {
+    if (["active", "pending_acceptance"].includes(displayStatus)) {
       const print = element("a", "", "Print / Save PDF");
       print.href = `/api/reporter/credentials/${encodeURIComponent(credential.id)}/print`;
       print.target = "_blank";
@@ -2398,28 +2492,36 @@ function renderCredentials() {
       actions.append(print);
     }
     if (credential.credential_type === "authority_letter" && displayStatus === "pending_acceptance") {
-      const form = element("form", "reporter-credential-actions");
-      const typedName = addField(form, "Type your account name to acknowledge", "typed_name", "text", "", true);
-      typedName.autocomplete = "name";
-      const acknowledge = element("button", "reporter-button", "Acknowledge");
-      acknowledge.type = "submit";
-      form.append(acknowledge);
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        acknowledge.disabled = true;
-        try {
-          await request(`/api/reporter/credentials/${credential.id}/acknowledge`, "POST", {
-            typed_name: typedName.value.trim()
-          });
-          showMessage("Authority letter acknowledged.", true);
-          await loadReporterDesk();
-        } catch (error) {
-          showMessage(error.message);
-        } finally {
-          acknowledge.disabled = false;
-        }
-      });
-      card.append(form);
+      if (reporterJobAgreement?.accepted && reporterData.mobile_otp_verified === true) {
+        const form = element("form", "reporter-credential-actions");
+        const typedName = addField(form, "Type your account name to acknowledge", "typed_name", "text", "", true);
+        typedName.autocomplete = "name";
+        const acknowledge = element("button", "reporter-button", "Acknowledge");
+        acknowledge.type = "submit";
+        form.append(acknowledge);
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          acknowledge.disabled = true;
+          try {
+            await request(`/api/reporter/credentials/${credential.id}/acknowledge`, "POST", {
+              typed_name: typedName.value.trim()
+            });
+            showMessage("Authority letter acknowledged.", true);
+            await loadReporterDesk();
+          } catch (error) {
+            showMessage(error.message);
+          } finally {
+            acknowledge.disabled = false;
+          }
+        });
+        card.append(form);
+      } else {
+        card.append(element(
+          "p",
+          "reporter-card-copy",
+          "Accept the current Reporter job agreement and verify your application mobile by SMS OTP before acknowledging this authority letter."
+        ));
+      }
     }
     actions.append(makeElement("span", "", `Issued ${formatDate(credential.issued_at)}`));
     card.append(actions);

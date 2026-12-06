@@ -850,6 +850,31 @@ queued cleanup for files from expired drafts. The scheduled file-cleanup
 worker also requires server-only `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY`; without them, draft records still expire but
 uploaded files remain queued until the credentials are configured.
+Apply `0118_reporter_mobile_otp_verification.sql` after `0117` and before
+deploying the reporter OTP workflow. Enable phone authentication and configure
+a production SMS provider under **Authentication → Providers → Phone** in
+Supabase. Reporter mobile verification uses Supabase's confirmed phone record
+for the same Indian mobile number submitted on the approved application;
+legacy administrator confirmations do not satisfy the OTP gate. Reporter
+access still requires the current accepted job agreement and an acknowledged,
+valid authority letter. Apply `0119_reporter_credential_integrity.sql` after
+`0118` before deploying the matching application code. It enforces agreement-
+first OTP requests with a persistent 60-second resend cooldown, records the
+OTP confirmation time for admin review, requires a verified organization
+identity and reporter photo/scope before credential issuance, and makes public
+credential verification reflect current reporter access. The identity card
+omits emergency-contact and blood-group details; the authority letter and card
+use a snapshot of the verified legal organization identity. A Reporter ID card
+remains pending until authority acceptance; a changed mobile verification,
+agreement or assignment makes the public verification status inactive until
+the onboarding requirements are satisfied again.
+
+Supabase phone authentication does not include an SMS provider or free SMS
+delivery by default: configure and pay the provider directly, and check its
+current India pricing, sender registration, carrier fees and TRAI DLT
+requirements. Supabase Free-plan MAU allowances and the paid Advanced MFA -
+Phone add-on are separate from the provider's per-SMS charges. Avoid promising
+free OTP delivery based only on the Supabase plan.
 
 To compare against the live Supabase schema, copy `.env.prisma.example` to
 `.env.prisma` and set `DATABASE_URL` to the `chowk-news-prod` **Session pooler**

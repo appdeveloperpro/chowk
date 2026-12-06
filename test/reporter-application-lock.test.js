@@ -47,6 +47,10 @@ const onboardingIntegrityMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0101_reporter_onboarding_integrity.sql"),
   "utf8"
 );
+const mobileOtpMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0118_reporter_mobile_otp_verification.sql"),
+  "utf8"
+);
 const reporterRoleUnificationMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0104_reporter_account_role_unification.sql"),
   "utf8"
@@ -322,23 +326,34 @@ test("reporter credentials require the current job agreement and verified applic
   assert.match(server, /registration_policy_version: registrationPolicyVersion/);
   assert.match(server, /isCurrentReporterAgreementAcceptance\(acceptance, currentAgreement\)/);
   assert.match(server, /acceptance\.rendered_sha256 === renderedHash/);
-  assert.match(server, /reporter_assignments\?select=user_id&effective_to=is\.null/);
-  assert.match(server, /can_issue_id_card: canIssueReporterCredential/);
+  assert.match(server, /reporter_assignments\?select=user_id,rto:rto_offices/);
+  assert.match(server, /can_issue_id_card: canIssueReporterCredential && hasReporterPhoto/);
   assert.doesNotMatch(server, /reporter_applications\?select=user_id,status,service_agreement_accepted_at/);
   assert.match(reporterUi, /This is an in-app acknowledgment recorded with your account, not a certified electronic signature/);
 });
 
-test("manual mobile confirmation and failed private-file cleanup have visible admin recovery", () => {
+test("reporter mobile activation requires applicant SMS OTP rather than admin confirmation", () => {
+  assert.match(mobileOtpMigration, /auth\.users auth_user/);
+  assert.match(mobileOtpMigration, /auth_user\.phone_confirmed_at is not null/);
+  assert.match(mobileOtpMigration, /chowk_reporter_mobile_otp_is_verified/);
+  assert.match(mobileOtpMigration, /revoke all on function public\.chowk_admin_verify_reporter_mobile\(bigint\)/);
+  assert.match(server, /\/auth\/v1\/user[\s\S]*method: "PUT"[\s\S]*body: \{ phone \}/);
+  assert.match(server, /\/auth\/v1\/verify[\s\S]*type: "phone_change"[\s\S]*token: body\.code\.trim\(\)/);
+  assert.match(server, /chowk_reporter_mobile_otp_is_verified/);
+  assert.doesNotMatch(server, /chowk_admin_verify_reporter_mobile/);
+  assert.doesNotMatch(adminDashboard, /Confirm mobile number/);
+  assert.match(reporterUi, /autocomplete: "one-time-code"/);
+  assert.match(reporterUi, /mobile_otp_verified/);
+});
+
+test("failed private-file cleanup still has visible admin recovery", () => {
   assert.match(onboardingIntegrityMigration, /chowk_admin_verify_reporter_mobile/);
   assert.match(onboardingIntegrityMigration, /new\.mobile_number is distinct from old\.mobile_number/);
   assert.match(onboardingIntegrityMigration, /chowk_queue_reporter_document_cleanup/);
   assert.match(onboardingIntegrityMigration, /A document still attached to an application cannot be queued for deletion/);
   assert.match(onboardingIntegrityMigration, /chowk_admin_record_reporter_document_cleanup_attempt/);
-  assert.match(onboardingIntegrityMigration, /not public\.chowk_reporter_mobile_is_verified\(new\.id\)/);
-  assert.match(server, /chowk_admin_verify_reporter_mobile/);
   assert.match(server, /chowk_queue_reporter_document_cleanup/);
   assert.match(server, /chowk_admin_record_reporter_document_cleanup_attempt/);
-  assert.match(adminDashboard, /Confirm applicant mobile number\?/);
   assert.match(adminDashboard, /Private document cleanup queue/);
   assert.match(adminDashboard, /Retry deletion/);
   assert.match(reporterUi, /cleanup\.cleanup_queued/);

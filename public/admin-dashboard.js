@@ -951,6 +951,17 @@ function formatDate(value) {
       }).format(date);
 }
 
+function formatDateTime(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? String(value)
+    : new Intl.DateTimeFormat("en", {
+        dateStyle: "medium",
+        timeStyle: "short"
+      }).format(date);
+}
+
 function formatExperienceYears(value, fallback = "—") {
   const numericValue = (candidate) => {
     if (typeof candidate === "number") return candidate;
@@ -1079,7 +1090,7 @@ async function loadWorkflowPage(page, tabKey = activeWorkflowTabs[page]) {
     applications: "Review reporter applications and newsroom role invitations in one queue.",
     directory: "Browse reporters and newsroom staff by their assigned newsroom role.",
     agreements: "Manage Reporter and newsroom role agreements, wording, and acceptance records.",
-    credentials: "Issue credentials after current agreement acceptance and admin mobile verification; manage cleanup retries."
+    credentials: "Issue credentials after current agreement acceptance and applicant SMS OTP verification; manage cleanup retries."
   }[page]);
   renderWorkflowTabs(root, page, tabKey);
   if (page === "agreements") renderAgreementModeTabs(root);
@@ -1169,7 +1180,7 @@ async function loadWorkflowPage(page, tabKey = activeWorkflowTabs[page]) {
       root.append(makeElement(
         "p",
         "admin-workflow-scope-note",
-        "Issue and manage newsroom credentials. Approved reporters must accept the current Reporter job agreement and have an admin-confirmed application mobile number before issuance."
+        "Issue and manage newsroom credentials. Approved reporters must accept the current Reporter job agreement and verify their application mobile number by SMS OTP before credential issuance."
       ));
       const result = await apiRequest(modules["reporter-credentials"].path);
       renderReporterAdminSection("reporter-credentials", root, unwrapData(result));
@@ -1788,6 +1799,42 @@ function renderReporterAdminSection(section, root, data) {
     const credentials = Array.isArray(data.credentials) ? data.credentials : [];
     const rows = credentials.map((credential) => {
       let status = currentCredentialStatus(credential);
+      const reporter = data.staff?.find((person) =>
+        person.id === credential.subject_user_id_snapshot && person.onboarding_status
+      );
+      if (reporter && ["active", "pending_acceptance"].includes(status)) {
+        const scope = credential.scope_snapshot || {};
+        const assignmentMatches = reporter.reporter_assignment_scopes?.some((assignment) =>
+          assignment.state_code === scope.state_code
+            && assignment.rto_code === scope.rto_code
+            && assignment.reporter_position_code === (
+              scope.reporter_position_code
+                || scope.reporter_type_code
+                || scope.reporter_designation_code
+            )
+        );
+        const reporterPrerequisites = reporter.reporter_agreement_accepted
+          && reporter.reporter_mobile_otp_verified
+          && reporter.reporter_id_ready
+          && reporter.reporter_assignment_ready
+          && reporter.reporter_code === credential.reporter_code_snapshot
+          && assignmentMatches;
+        if (credential.credential_type === "id_card") {
+          status = reporter.reporter_active_access && assignmentMatches
+            ? "active"
+            : reporterPrerequisites ? "pending_acceptance" : "inactive";
+        } else if (credential.credential_type === "authority_letter") {
+          status = credential.status === "active"
+              && credential.acknowledged_at
+              && reporter.reporter_active_access
+              && assignmentMatches
+              && reporter.reporter_code === credential.reporter_code_snapshot
+            ? "active"
+            : credential.status === "pending_acceptance" && reporterPrerequisites
+              ? "pending_acceptance"
+              : "inactive";
+        }
+      }
       const onboardingPending = data.staff?.some((person) =>
         person.id === credential.subject_user_id_snapshot
           && person.onboarding_status === "approved"
@@ -2585,7 +2632,7 @@ async function openCredentialDialog(staff) {
   if (!eligibleStaff.length) {
     void showAdminMessage(
       "No eligible staff members",
-      "A Reporter needs an approved application, acceptance of the current Reporter job agreement, an admin-verified application mobile number, a current reporter-position assignment, and a generated Reporter ID before an ID card or authority letter can be issued."
+      "A Reporter needs an approved application, acceptance of the current Reporter job agreement, SMS OTP verification of the application mobile number, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. An ID card also requires the application's profile photo."
     );
     return;
   }
@@ -2593,20 +2640,26 @@ async function openCredentialDialog(staff) {
   try {
     const options = unwrapData(await apiRequest("admin/reporter-options")) || {};
     organizationProfile = options.organization_profile;
-    if (!organizationProfile?.registered_address) {
-      throw new Error("Add the registered office address in the company legal details before issuing a credential.");
+    if (!organizationProfile?.is_verified
+        || !organizationProfile?.legal_name
+        || !organizationProfile?.registered_address
+        || !organizationProfile?.official_email
+        || !organizationProfile?.official_phone) {
+      throw new Error("Verify and complete the organization legal identity, address and official contact details before issuing a credential.");
     }
   } catch (error) {
-    void showAdminMessage("Company return address unavailable", error.message);
+    void showAdminMessage("Organization legal profile unavailable", error.message);
     return;
   }
   openFormDialog(
     "Issue staff credential",
-    "For approved Reporters, issuance requires current agreement acceptance, verified application mobile, a current reporter-position assignment, and a generated Reporter ID. An ID card is active when issued; newsroom access starts only after the reporter acknowledges a valid authority letter.",
+    "For approved Reporters, issuance requires current agreement acceptance, SMS OTP verification of the application mobile number, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. ID cards also require the application photo. Reporter access starts only after the reporter acknowledges a valid authority letter.",
     (form) => {
       const userSelect = appendReporterSelect(form, "user_id", "Staff member", eligibleStaff,
         (person) => `${person.full_name || person.email} · ${person.onboarding_status
-          ? `approved applicant · ${person.onboarding_status}`
+          ? `approved applicant · ${person.onboarding_status}${person.reporter_mobile_otp_verified
+            ? ` · SMS OTP verified ${formatDateTime(person.reporter_mobile_otp_verified_at)}`
+            : ""}`
           : person.role}`);
       const type = document.createElement("select");
       type.name = "credential_type";
@@ -2617,6 +2670,7 @@ async function openCredentialDialog(staff) {
         type.append(option);
       });
       const authorityOption = type.options[1];
+      const idCardOption = type.options[0];
       const typeLabel = makeElement("label", "admin-form-field");
       typeLabel.append(makeElement("span", "", "Credential type"), type);
       form.append(typeLabel);
@@ -2641,10 +2695,15 @@ async function openCredentialDialog(staff) {
       const address = addField(form, "Return address", "return_address", "text", organizationProfile.registered_address, { required: false, maxLength: 500 });
       const setKind = () => {
         const selectedStaff = eligibleStaff.find((person) => person.id === userSelect.value);
+        idCardOption.disabled = Boolean(
+          selectedStaff?.onboarding_status && !selectedStaff.can_issue_id_card
+        );
         authorityOption.disabled = selectedStaff?.onboarding_status
           ? !selectedStaff.can_receive_authority_letter
           : selectedStaff?.role !== "reporter";
-        if (authorityOption.disabled && type.value === "authority_letter") type.value = "id_card";
+        if (type.options[type.selectedIndex]?.disabled) {
+          type.value = idCardOption.disabled ? "authority_letter" : "id_card";
+        }
         const authority = type.value === "authority_letter";
         signer.required = authority;
         designation.required = authority;
@@ -6903,11 +6962,10 @@ async function openReporterPrivateDetailsDialog(application) {
     const detailsGrid = makeElement("div", "admin-application-private-grid");
     [
       ["Mobile number", details.mobile_number],
-      ["Mobile verification", details.mobile_number
-        && details.mobile_number === details.verified_mobile_number
-        && details.mobile_number_verified_at
-        ? `Confirmed on ${formatDate(details.mobile_number_verified_at)}`
-        : "Not confirmed"],
+      ["Mobile OTP verification", details.mobile_otp_verified
+        ? `Verified by OTP · ${formatDateTime(details.mobile_otp_verified_at)}`
+        : "Not verified by OTP"],
+      ["Reporter workspace access", details.reporter_access_active ? "Active" : "Not active"],
       ["Date of birth", details.date_of_birth],
       ["Age at application", details.age_at_application == null ? "—" : `${details.age_at_application} years`],
       ["Father's first name", details.father_first_name],
@@ -6989,40 +7047,6 @@ async function openReporterPrivateDetailsDialog(application) {
       body.append(makeElement("p", "admin-empty", "No private documents were found for this application."));
     }
     const actions = makeElement("div", "admin-dialog-actions");
-    const mobileVerified = Boolean(details.mobile_number
-      && details.mobile_number === details.verified_mobile_number
-      && details.mobile_number_verified_at);
-    if (!mobileVerified && details.mobile_number
-        && ["admin", "super_admin"].includes(sessionIdentity?.role)) {
-      const verifyMobile = makeElement("button", "admin-secondary-button", "Confirm mobile number");
-      verifyMobile.type = "button";
-      verifyMobile.addEventListener("click", async () => {
-        const confirmed = await confirmAdminAction(
-          "Confirm applicant mobile number?",
-          "Only confirm after you have independently checked that the applicant can be reached at this number. This is a manual admin check, not an OTP verification.",
-          "Confirm number",
-          false
-        );
-        if (!confirmed) return;
-        verifyMobile.disabled = true;
-        try {
-          await apiRequest(
-            `admin/reporter-applications/${application.id}/verify-mobile`,
-            "POST",
-            {}
-          );
-          dialog.close();
-          void showAdminMessage(
-            "Mobile number confirmed",
-            "The number is recorded as admin-confirmed. Credential issuance still requires application approval and acceptance of the current Reporter job agreement."
-          );
-        } catch (error) {
-          verifyMobile.disabled = false;
-          void showAdminMessage("Mobile verification failed", error.message);
-        }
-      });
-      actions.append(verifyMobile);
-    }
     const close = makeElement("button", "admin-primary-button", "Close");
     close.type = "button";
     close.addEventListener("click", () => dialog.close());

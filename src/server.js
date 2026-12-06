@@ -129,6 +129,17 @@ function isCurrentReporterAgreementAcceptance(acceptance, agreement) {
   return acceptance.rendered_sha256 === renderedHash;
 }
 
+function reporterAuthPhone(mobileNumber) {
+  const digits = String(mobileNumber || "").replace(/\D/g, "");
+  if (!/^[0-9]{10}$/.test(digits)) {
+    throw Object.assign(
+      new Error("The application must contain a valid 10-digit mobile number before OTP verification."),
+      { statusCode: 400 }
+    );
+  }
+  return `+91${digits}`;
+}
+
 function sendJson(response, statusCode, data) {
   response.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
@@ -203,8 +214,9 @@ async function credentialCardDetails(credential, token) {
   if (typeof userId !== "string"
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
     return {
-      coverageArea: "", district: "", state: "", emergencyContact: "", bloodGroup: "", memberSince: "—", photo: "",
-      companyAddress: "", companyPhone: "", companyEmail: "", companyName: ""
+      coverageArea: "", district: "", rtoCode: "", state: "", memberSince: "—", photo: "",
+      companyAddress: "", companyPhone: "", companyEmail: "", companyName: "", companyLegalName: "",
+      companyEntityType: "", companyRegistrationNumber: "", companyWebsite: ""
     };
   }
 
@@ -224,7 +236,7 @@ async function credentialCardDetails(credential, token) {
     hasOrganizationSnapshot
       ? Promise.resolve({ response: { ok: true }, payload: [] })
       : supabaseRequest(
-        "/rest/v1/reporter_organization_profile?select=legal_name,registered_address,official_email,official_phone,is_verified&id=eq.true&limit=1",
+        "/rest/v1/reporter_organization_profile?select=legal_name,trade_name,entity_type,registration_number,registered_address,official_email,official_phone,website_url,is_verified&id=eq.true&limit=1",
         { token }
       ),
     credential.member_since_snapshot
@@ -243,9 +255,7 @@ async function credentialCardDetails(credential, token) {
     : organizationResult.payload?.[0] || {};
   const memberSinceValue = credential.member_since_snapshot || profileResult.payload?.[0]?.created_at || "";
   const fields = {
-    coverageArea: "", district: "", state: "",
-    emergencyContact: detailsSnapshot.emergency_contact_phone || "",
-    bloodGroup: detailsSnapshot.blood_group || "",
+    coverageArea: "", district: "", rtoCode: "", state: "",
     photo: "",
     memberSince: memberSinceValue && !Number.isNaN(Date.parse(memberSinceValue))
       ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(memberSinceValue))
@@ -253,7 +263,11 @@ async function credentialCardDetails(credential, token) {
     companyAddress: organization.is_verified ? organization.registered_address || "" : "",
     companyPhone: organization.is_verified ? organization.official_phone || "" : "",
     companyEmail: organization.is_verified ? organization.official_email || "" : "",
-    companyName: organization.is_verified ? organization.legal_name || "" : ""
+    companyName: organization.is_verified ? organization.trade_name || organization.legal_name || "" : "",
+    companyLegalName: organization.is_verified ? organization.legal_name || "" : "",
+    companyEntityType: organization.is_verified ? organization.entity_type || "" : "",
+    companyRegistrationNumber: organization.is_verified ? organization.registration_number || "" : "",
+    companyWebsite: organization.is_verified ? organization.website_url || "" : ""
   };
   let photoPath = credential.avatar_url_snapshot || "";
   let coverageAreaId = "";
@@ -261,8 +275,9 @@ async function credentialCardDetails(credential, token) {
   const scopeSnapshot = credential.scope || credential.scope_snapshot || {};
   if (credential.role_snapshot === "reporter") {
     if (Object.keys(scopeSnapshot).length) {
-      fields.coverageArea = scopeSnapshot.city_name || scopeSnapshot.coverage_name || "";
-      fields.district = scopeSnapshot.rto_code || scopeSnapshot.district_name || "";
+      fields.coverageArea = scopeSnapshot.coverage_area_name || scopeSnapshot.city_name || scopeSnapshot.coverage_name || "";
+      fields.district = scopeSnapshot.district_name || "";
+      fields.rtoCode = scopeSnapshot.rto_code || "";
       fields.state = scopeSnapshot.state_name || "";
     }
     if (!hasDetailsSnapshot) {
@@ -280,7 +295,7 @@ async function credentialCardDetails(credential, token) {
       if (approvedApplication) {
         const [privateDetails, documents] = await Promise.all([
           supabaseRequest(
-            `/rest/v1/reporter_application_private_details?select=emergency_contact_phone,blood_group,coverage_area_id&application_id=eq.${encodeURIComponent(approvedApplication.id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+            `/rest/v1/reporter_application_private_details?select=coverage_area_id&application_id=eq.${encodeURIComponent(approvedApplication.id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
             { token }
           ),
           supabaseRequest(
@@ -296,8 +311,6 @@ async function credentialCardDetails(credential, token) {
           );
         }
         const details = privateDetails.payload?.[0] || {};
-        fields.emergencyContact = details.emergency_contact_phone || "";
-        fields.bloodGroup = details.blood_group || "";
         applicationCoverageAreaId = details.coverage_area_id || "";
         photoPath ||= documents.payload?.[0]?.storage_path || "";
       }
@@ -305,7 +318,7 @@ async function credentialCardDetails(credential, token) {
   } else {
     if (!hasDetailsSnapshot) {
       const onboarding = await supabaseRequest(
-        `/rest/v1/staff_onboarding?select=emergency_contact_phone,profile_photo_path&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+        `/rest/v1/staff_onboarding?select=profile_photo_path&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
         { token }
       );
       if (!onboarding.response.ok) {
@@ -315,10 +328,7 @@ async function credentialCardDetails(credential, token) {
         );
       }
       const details = onboarding.payload?.[0] || {};
-      fields.emergencyContact = details.emergency_contact_phone || "";
       photoPath ||= details.profile_photo_path || "";
-    } else {
-      fields.emergencyContact = detailsSnapshot.emergency_contact_phone || "";
     }
   }
 
@@ -384,7 +394,7 @@ async function credentialCardDetails(credential, token) {
 }
 
 async function credentialPrintPage(credential, request, token) {
-  const verificationUrl = new URL("/credential", requestOrigin(request));
+  const verificationUrl = new URL("/credential", publicAppOrigin(request));
   verificationUrl.searchParams.set("token", credential.verification_token);
   const qrImage = await QRCode.toDataURL(verificationUrl.toString(), {
     errorCorrectionLevel: "M",
@@ -395,14 +405,36 @@ async function credentialPrintPage(credential, request, token) {
   const cardDetails = credential.credential_type === "id_card"
     ? await credentialCardDetails(credential, token)
     : {
-      coverageArea: "", district: "", state: "", emergencyContact: "", bloodGroup: "", memberSince: "—", photo: "",
-      companyAddress: "", companyPhone: "", companyEmail: "", companyName: ""
+      coverageArea: "", district: "", rtoCode: "", state: "", memberSince: "—", photo: "",
+      companyAddress: "", companyPhone: "", companyEmail: "", companyName: "", companyLegalName: "",
+      companyEntityType: "", companyRegistrationNumber: "", companyWebsite: ""
     };
   const isAuthorityLetter = credential.credential_type === "authority_letter";
+  const organizationSnapshot = credential.organization_snapshot
+    && typeof credential.organization_snapshot === "object"
+    && !Array.isArray(credential.organization_snapshot)
+    ? credential.organization_snapshot
+    : {};
+  const organizationIsVerified = organizationSnapshot.is_verified === true;
+  const organizationLegalName = organizationIsVerified
+    ? organizationSnapshot.legal_name || "CHOWK NEWSROOM"
+    : "CHOWK NEWSROOM";
+  const organizationTradeName = organizationIsVerified
+    ? organizationSnapshot.trade_name || organizationLegalName
+    : "CHOWK NEWSROOM";
+  const organizationEntityType = organizationIsVerified ? organizationSnapshot.entity_type || "" : "";
+  const organizationRegistrationNumber = organizationIsVerified
+    ? organizationSnapshot.registration_number || ""
+    : "";
+  const organizationAddress = organizationIsVerified ? organizationSnapshot.registered_address || "" : "";
+  const organizationEmail = organizationIsVerified ? organizationSnapshot.official_email || "" : "";
+  const organizationPhone = organizationIsVerified ? organizationSnapshot.official_phone || "" : "";
+  const organizationWebsite = organizationIsVerified ? organizationSnapshot.website_url || "" : "";
   if (isAuthorityLetter) {
     if (scope.state_name || scope.rto_code || scope.city_name || scope.coverage_name) {
-      cardDetails.coverageArea = scope.city_name || scope.coverage_name || "";
-      cardDetails.district = scope.rto_code || scope.district_name || "";
+      cardDetails.coverageArea = scope.coverage_area_name || scope.city_name || scope.coverage_name || "";
+      cardDetails.district = scope.district_name || "";
+      cardDetails.rtoCode = scope.rto_code || "";
       cardDetails.state = scope.state_name || "";
     } else {
       const application = await supabaseRequest(
@@ -519,7 +551,7 @@ async function credentialPrintPage(credential, request, token) {
   const authorityContent = isAuthorityLetter
     ? `<article class="authority-letter">
         <header class="authority-header">
-          <div><p class="authority-brand">CHOWK NEWSROOM</p><p class="authority-subtitle">OFFICIAL REPORTER AUTHORIZATION</p></div>
+          <div><p class="authority-brand">${escapeHtml(organizationTradeName)}</p><p class="authority-subtitle">${escapeHtml(organizationLegalName)} · OFFICIAL REPORTER AUTHORIZATION</p></div>
           <div class="authority-qr"><img src="${qrImage}" alt="Scan to verify authority letter"><span>SCAN TO VERIFY</span></div>
         </header>
         <section class="authority-title">
@@ -529,15 +561,18 @@ async function credentialPrintPage(credential, request, token) {
         <p class="authority-alert${credential.status === "active" ? " authority-active" : ""}">${escapeHtml(authorityStatusLabel)}</p>
         <p class="authority-date">Issued: <strong>${issuedDate}</strong></p>
         <p>To whom it may concern,</p>
-        <p>CHOWK NEWSROOM confirms that <strong>${escapeHtml(credential.name || credential.name_snapshot)}</strong>${credential.reporter_code_snapshot ? ` (Reporter ID <strong>${escapeHtml(credential.reporter_code_snapshot)}</strong>)` : ""} is ${escapeHtml(authorityDescription)} to carry out reporting duties on behalf of CHOWK NEWSROOM, subject to the applicable Reporter job agreement and the limits below.</p>
+        <p><strong>${escapeHtml(organizationLegalName)}</strong>${organizationEntityType ? `, a ${escapeHtml(organizationEntityType)}` : ""} confirms that <strong>${escapeHtml(credential.name || credential.name_snapshot)}</strong>${credential.reporter_code_snapshot ? ` (Reporter ID <strong>${escapeHtml(credential.reporter_code_snapshot)}</strong>)` : ""} is ${escapeHtml(authorityDescription)} to carry out reporting duties on behalf of ${escapeHtml(organizationTradeName)}, subject to the applicable Reporter job agreement and the limits below.</p>
+        <p class="authority-organization">${escapeHtml(organizationAddress)}${organizationRegistrationNumber ? ` · Registration: ${escapeHtml(organizationRegistrationNumber)}` : ""}${organizationPhone ? ` · ${escapeHtml(organizationPhone)}` : ""}${organizationEmail ? ` · ${escapeHtml(organizationEmail)}` : ""}${organizationWebsite ? ` · ${escapeHtml(organizationWebsite)}` : ""}</p>
         <section class="authority-scope">
           <h2>ASSIGNED COVERAGE</h2>
           <dl>
-            <dt>Coverage area</dt><dd>${escapeHtml(cardDetails.coverageArea || "Not recorded")}</dd>
+            <dt>Coverage area</dt><dd>${escapeHtml(scope.coverage_area_name || "Not separately specified")}</dd>
+            <dt>City</dt><dd>${escapeHtml(scope.city_name || cardDetails.coverageArea || "Not recorded")}</dd>
             <dt>District</dt><dd>${escapeHtml(cardDetails.district || "Not recorded")}</dd>
+            <dt>RTO code</dt><dd>${escapeHtml(cardDetails.rtoCode || "Not recorded")}</dd>
             <dt>State</dt><dd>${escapeHtml(cardDetails.state || scope.state_name || "Not recorded")}</dd>
             <dt>Reporter position</dt><dd>${escapeHtml(scope.reporter_position || scope.reporter_type || scope.reporter_designation || scope.designation || "Reporter")}</dd>
-            <dt>Agreement version on record</dt><dd>${escapeHtml(credential.service_agreement_version || "Not recorded")}</dd>
+            <dt>Agreement version on record</dt><dd>${escapeHtml(credential.service_agreement_version_snapshot || credential.service_agreement_version || "Not recorded")}</dd>
           </dl>
         </section>
         <p>This authority is valid from <strong>${validFrom}</strong> through <strong>${validUntil}</strong>, only while its status is active, and may be withdrawn or superseded by CHOWK NEWSROOM. It is not government accreditation, does not grant police, administrative or legal powers, and does not confer any special privilege.</p>
@@ -545,7 +580,7 @@ async function credentialPrintPage(credential, request, token) {
         <p>Verify the current status by scanning the QR code. This letter is not proof of identity; confirm the holder’s identity using an independently verified newsroom contact channel.</p>
         <section class="authority-signature">
           <div><span class="authority-signature-line"></span><strong>${escapeHtml(credential.authorized_signer_name || "—")}</strong><span>${escapeHtml(credential.authorized_signer_designation || "Authorized signatory")}</span></div>
-          <div class="authority-office"><strong>CHOWK NEWSROOM</strong><span>${escapeHtml(credential.return_address || "—")}</span></div>
+          <div class="authority-office"><strong>${escapeHtml(organizationTradeName)}</strong><span>${escapeHtml(credential.return_address || organizationAddress || "—")}</span></div>
         </section>
       </article>`
     : "";
@@ -564,6 +599,7 @@ async function credentialPrintPage(credential, request, token) {
           <strong>RETURN / NEWSROOM CONTACT</strong>
           <span>${escapeHtml(cardDetails.companyAddress || "Organization address not verified")}</span>
           <span>${escapeHtml(cardDetails.companyPhone || "Phone not available")}${cardDetails.companyEmail ? ` · ${escapeHtml(cardDetails.companyEmail)}` : ""}</span>
+          ${cardDetails.companyLegalName ? `<span>${escapeHtml(cardDetails.companyLegalName)}${cardDetails.companyEntityType ? ` · ${escapeHtml(cardDetails.companyEntityType)}` : ""}${cardDetails.companyRegistrationNumber ? ` · Reg. ${escapeHtml(cardDetails.companyRegistrationNumber)}` : ""}${cardDetails.companyWebsite ? ` · ${escapeHtml(cardDetails.companyWebsite)}` : ""}</span>` : ""}
         </div>
         <div class="signature-block"><span class="signature-line"></span><strong>Authorised signatory</strong><span>${signatoryName} · ${signatoryDesignation}</span></div>
         <div class="issue-details"><strong>Card no. ${escapeHtml(credential.reference_code)}</strong><span>Issued ${issuedDate}</span></div>
@@ -618,6 +654,7 @@ async function credentialPrintPage(credential, request, token) {
       .authority-title h1{color:#12213a;font-size:20px;letter-spacing:.06em}.authority-title p,.authority-date{color:#526078;font-size:11px}
       .authority-alert{margin:18px 0;padding:10px 12px;border-left:4px solid #df5f28;background:#fff3ec;color:#9a3914;font-size:11px;font-weight:800;letter-spacing:.04em}
       .authority-active{border-color:#238253;background:#eef8f1;color:#17633f}
+      .authority-organization{color:#526078;font-size:10px;overflow-wrap:anywhere}
       .authority-scope{margin:20px 0;padding:16px 18px;border:1px solid #dfe4ec;border-radius:8px;background:#f8f9fb}
       .authority-scope h2{margin:0 0 10px;color:#df5f28;font-size:11px;letter-spacing:.1em}
       .authority-scope dl{grid-template-columns:145px 1fr;gap:8px 14px}.authority-scope dt{font-size:12px}.authority-scope dd{font-size:12px}
@@ -640,12 +677,10 @@ async function credentialPrintPage(credential, request, token) {
         <p class="staff-role">${escapeHtml(String(credential.role || credential.role_snapshot).replaceAll("_", " "))}${scope.reporter_position || scope.reporter_type || scope.reporter_designation || scope.designation ? ` · ${escapeHtml(scope.reporter_position || scope.reporter_type || scope.reporter_designation || scope.designation)}` : ""}</p>
         <dl>
           <dt>Reporter ID</dt><dd>${escapeHtml(credential.reporter_code || credential.reporter_code_snapshot || "—")}</dd>
-          <dt>Coverage area</dt><dd>${escapeHtml(cardDetails.coverageArea || "—")}</dd>
-          <dt>District</dt><dd>${escapeHtml(cardDetails.district || "—")}</dd>
+          <dt>Area / city</dt><dd>${escapeHtml(cardDetails.coverageArea || "—")}</dd>
+          <dt>District / RTO</dt><dd>${escapeHtml([cardDetails.district, cardDetails.rtoCode].filter(Boolean).join(" · ") || "—")}</dd>
           <dt>State</dt><dd>${escapeHtml(cardDetails.state || scope.state_name || "—")}</dd>
         </dl></div><div class="card-bottom"><dl class="card-meta">
-          <dt>Emergency contact</dt><dd>${escapeHtml(cardDetails.emergencyContact || "—")}</dd>
-          <dt>Blood group</dt><dd>${escapeHtml(cardDetails.bloodGroup || "Not provided")}</dd>
           <dt>Member since</dt><dd>${escapeHtml(cardDetails.memberSince || "—")}</dd>
           <dt>Valid</dt><dd>${validFrom} – ${validUntil}</dd>
           <dt>Status</dt><dd>${escapeHtml(String(credential.status).replaceAll("_", " "))}</dd>
@@ -1179,10 +1214,43 @@ async function userHasActiveReporterAccess(token, userId) {
   return result.payload === true;
 }
 
+async function reporterMobileForOtp(token, userId) {
+  const status = await supabaseRequest("/rest/v1/rpc/chowk_reporter_status", {
+    method: "POST",
+    token
+  });
+  if (!status.response.ok) {
+    throw Object.assign(
+      new Error(apiErrorMessage(status.payload, "Reporter application status could not be loaded.")),
+      { statusCode: status.response.status }
+    );
+  }
+  const application = status.payload?.application;
+  if (!application || !["approved", "active"].includes(application.status)) {
+    throw Object.assign(
+      new Error("Mobile OTP verification is available after your Reporter application is approved."),
+      { statusCode: 409 }
+    );
+  }
+  const details = await supabaseRequest(
+    `/rest/v1/reporter_application_private_details?select=mobile_number&application_id=eq.${encodeURIComponent(application.id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+    { token }
+  );
+  if (!details.response.ok) {
+    throw Object.assign(
+      new Error(apiErrorMessage(details.payload, "Your application mobile number could not be loaded.")),
+      { statusCode: details.response.status }
+    );
+  }
+  const phone = reporterAuthPhone(details.payload?.[0]?.mobile_number);
+  return { application, phone };
+}
+
 async function workspaceRoleForSession(session) {
-  if (session.identity.role === "subscriber"
-      && await userHasActiveReporterAccess(session.token, session.identity.id)) {
-    return "reporter";
+  if (session.identity.role === "subscriber" || session.identity.role === "reporter") {
+    const reporterAccess = await userHasActiveReporterAccess(session.token, session.identity.id);
+    if (reporterAccess) return "reporter";
+    if (session.identity.role === "reporter") return "subscriber";
   }
   return session.identity.role;
 }
@@ -3147,7 +3215,7 @@ async function adminRoute(request, response, requestUrl, session) {
     if (pathname === "/api/admin/reporter-credentials" && request.method === "GET") {
       const [credentials, profiles, applications, organizationProfile, agreementResult, cleanupQueue] = await Promise.all([
         supabaseRequestAll(
-          "/rest/v1/staff_credentials?select=id,user_id,subject_user_id_snapshot,credential_type,reference_code,verification_token,status,name_snapshot,role_snapshot,reporter_code_snapshot,scope_snapshot,issued_by_name_snapshot,issued_by_role_snapshot,issued_at,valid_from,valid_until,authorized_signer_name,authorized_signer_designation,return_address,service_agreement_version_snapshot,avatar_url_snapshot,member_since_snapshot&order=issued_at.desc,id.desc",
+          "/rest/v1/staff_credentials?select=id,user_id,subject_user_id_snapshot,credential_type,reference_code,verification_token,status,name_snapshot,role_snapshot,reporter_code_snapshot,scope_snapshot,issued_by_name_snapshot,issued_by_role_snapshot,issued_at,valid_from,valid_until,acknowledged_at,authorized_signer_name,authorized_signer_designation,return_address,service_agreement_version_snapshot,avatar_url_snapshot,member_since_snapshot&order=issued_at.desc,id.desc",
           { token }
         ),
         supabaseRequestAll(
@@ -3155,7 +3223,7 @@ async function adminRoute(request, response, requestUrl, session) {
           { token }
         ),
         supabaseRequestAll(
-          "/rest/v1/reporter_applications?select=user_id,status&status=in.(approved,active)&order=created_at.desc,id.desc",
+          "/rest/v1/reporter_applications?select=id,user_id,status&status=in.(approved,active)&order=reviewed_at.desc.nullslast,created_at.desc,id.desc",
           { token }
         ),
         supabaseRequest(
@@ -3180,67 +3248,104 @@ async function adminRoute(request, response, requestUrl, session) {
         return;
       }
       const currentAgreement = agreementResult.payload?.[0];
-      const reporterApplications = new Map(
-        applications.payload.map((application) => [application.user_id, application])
-      );
+      const reporterApplications = new Map();
+      for (const application of applications.payload) {
+        if (!reporterApplications.has(application.user_id)) {
+          reporterApplications.set(application.user_id, application);
+        }
+      }
       const reporterUserIds = [...reporterApplications.keys()];
+      const currentApplicationIds = [...reporterApplications.values()].map((application) => application.id);
+      let profilePhotoResults = [];
+      if (currentApplicationIds.length) {
+        profilePhotoResults = await Promise.all(chunksOf(currentApplicationIds, 100).map((applicationIds) =>
+          supabaseRequestAll(
+            `/rest/v1/reporter_application_documents?select=application_id&document_type=eq.profile_photo&application_id=in.(${applicationIds.map(encodeURIComponent).join(",")})`,
+            { token }
+          )
+        ));
+        const profilePhotoFailure = profilePhotoResults.find((result) => !result.response.ok);
+        if (profilePhotoFailure) {
+          sendJson(response, profilePhotoFailure.response.status, {
+            error: apiErrorMessage(profilePhotoFailure.payload, "Reporter ID-card photo readiness could not be verified.")
+          });
+          return;
+        }
+      }
       let agreementAcceptances = [];
-      let privateDetails = [];
+      let mobileOtpResults = [];
       let reporterProfiles = [];
       let reporterAssignments = [];
       if (reporterUserIds.length) {
         const userIdChunks = chunksOf(reporterUserIds, 100);
-        const [acceptanceResults, detailsResults, reporterProfileResults, reporterAssignmentResults] = await Promise.all([
+        const [acceptanceResults, otpResults, reporterProfileResults, reporterAssignmentResults] = await Promise.all([
           currentAgreement
             ? Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
               `/rest/v1/staff_role_agreement_acceptances?select=user_id,role,agreement_version_id,agreement_sha256,rendered_content,rendered_sha256&role=eq.reporter&agreement_version_id=eq.${encodeURIComponent(currentAgreement.id)}&agreement_sha256=eq.${encodeURIComponent(currentAgreement.sha256)}&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
               { token }
             )))
             : Promise.resolve([]),
-          Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
-            `/rest/v1/reporter_application_private_details?select=user_id,mobile_number,verified_mobile_number,mobile_number_verified_at,mobile_number_verified_by&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
-            { token }
+          Promise.all(userIdChunks.map((userIds) => supabaseRequest(
+            "/rest/v1/rpc/chowk_admin_reporter_mobile_otp_status",
+            { method: "POST", token, body: { target_users: userIds } }
           ))),
           Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
             `/rest/v1/reporter_profiles?select=user_id,reporter_code&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
             { token }
           ))),
           Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
-            `/rest/v1/reporter_assignments?select=user_id&effective_to=is.null&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
+            `/rest/v1/reporter_assignments?select=user_id,rto:rto_offices(rto_code,state:states(state_code)),reporter_position:reporter_positions(position_code)&effective_to=is.null&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
             { token }
           )))
         ]);
         const onboardingFailure = [
           ...acceptanceResults,
-          ...detailsResults,
+          ...otpResults,
           ...reporterProfileResults,
           ...reporterAssignmentResults
         ]
           .find((result) => !result.response.ok);
         if (onboardingFailure) {
           sendJson(response, onboardingFailure.response.status, {
-            error: apiErrorMessage(onboardingFailure.payload, "Reporter agreement, mobile, and assignment eligibility could not be verified.")
+            error: apiErrorMessage(onboardingFailure.payload, "Reporter agreement, OTP, and assignment eligibility could not be verified.")
           });
           return;
         }
         agreementAcceptances = acceptanceResults.flatMap((result) => result.payload || []);
-        privateDetails = detailsResults.flatMap((result) => result.payload || []);
+        mobileOtpResults = otpResults;
         reporterProfiles = reporterProfileResults.flatMap((result) => result.payload || []);
         reporterAssignments = reporterAssignmentResults.flatMap((result) => result.payload || []);
       }
       const acceptedReporterIds = new Set(agreementAcceptances
         .filter((acceptance) => isCurrentReporterAgreementAcceptance(acceptance, currentAgreement))
         .map((acceptance) => acceptance.user_id));
-      const verifiedReporterIds = new Set(privateDetails
-        .filter((details) => details.mobile_number
-          && details.mobile_number === details.verified_mobile_number
-          && details.mobile_number_verified_at
-          && details.mobile_number_verified_by)
-        .map((details) => details.user_id));
+      const verifiedReporterRows = mobileOtpResults.flatMap((result) => result.payload || []);
+      const verifiedReporterIds = new Set(verifiedReporterRows.map((row) => row.user_id));
+      const mobileOtpVerifiedAtByUser = new Map(
+        verifiedReporterRows.map((row) => [row.user_id, row.phone_confirmed_at])
+      );
+      const activeReporterIds = new Set(
+        verifiedReporterRows.filter((row) => row.reporter_access_active).map((row) => row.user_id)
+      );
       const reporterIdReadyIds = new Set(reporterProfiles
         .filter((reporter) => typeof reporter.reporter_code === "string" && reporter.reporter_code.trim())
         .map((reporter) => reporter.user_id));
+      const reporterCodeByUser = new Map(
+        reporterProfiles.map((reporter) => [reporter.user_id, reporter.reporter_code])
+      );
       const reporterAssignmentReadyIds = new Set(reporterAssignments.map((assignment) => assignment.user_id));
+      const profilePhotoReadyApplicationIds = new Set(
+        profilePhotoResults.flatMap((result) => result.payload || [])
+          .map((document) => String(document.application_id))
+      );
+      const organization = organizationProfile.payload?.[0];
+      const organizationProfileReady = Boolean(
+        organization?.is_verified
+        && organization.legal_name
+        && organization.registered_address
+        && organization.official_email
+        && organization.official_phone
+      );
       const staff = profiles.payload
         .filter((profile) => ["reporter", "moderator", "editor"].includes(profile.role)
           || reporterApplications.has(profile.id))
@@ -3251,7 +3356,10 @@ async function adminRoute(request, response, requestUrl, session) {
           const hasVerifiedMobile = isApprovedReporter && verifiedReporterIds.has(profile.id);
           const hasReporterId = isApprovedReporter && reporterIdReadyIds.has(profile.id);
           const hasReporterAssignment = isApprovedReporter && reporterAssignmentReadyIds.has(profile.id);
-          const canIssueReporterCredential = hasAcceptedAgreement
+          const hasReporterPhoto = isApprovedReporter
+            && profilePhotoReadyApplicationIds.has(String(application.id));
+          const canIssueReporterCredential = organizationProfileReady
+            && hasAcceptedAgreement
             && hasVerifiedMobile
             && hasReporterId
             && hasReporterAssignment;
@@ -3260,10 +3368,21 @@ async function adminRoute(request, response, requestUrl, session) {
             ...(isApprovedReporter ? {
               onboarding_status: application.status,
               reporter_agreement_accepted: hasAcceptedAgreement,
-              reporter_mobile_verified: hasVerifiedMobile,
+              reporter_mobile_otp_verified: hasVerifiedMobile,
+              reporter_mobile_otp_verified_at: mobileOtpVerifiedAtByUser.get(profile.id) || null,
+              reporter_active_access: activeReporterIds.has(profile.id),
+              reporter_code: reporterCodeByUser.get(profile.id) || "",
               reporter_id_ready: hasReporterId,
               reporter_assignment_ready: hasReporterAssignment,
-              can_issue_id_card: canIssueReporterCredential,
+              reporter_assignment_scopes: reporterAssignments
+                .filter((assignment) => assignment.user_id === profile.id)
+                .map((assignment) => ({
+                  state_code: assignment.rto?.state?.state_code || "",
+                  rto_code: assignment.rto?.rto_code || "",
+                  reporter_position_code: assignment.reporter_position?.position_code || ""
+                })),
+              reporter_profile_photo_ready: hasReporterPhoto,
+              can_issue_id_card: canIssueReporterCredential && hasReporterPhoto,
               can_receive_authority_letter: canIssueReporterCredential
             } : {})
           };
@@ -3295,6 +3414,34 @@ async function adminRoute(request, response, requestUrl, session) {
           || body.valid_until < body.valid_from) {
         sendJson(response, 400, { error: "Choose a valid staff member, credential type, and validity period." });
         return;
+      }
+      const reporterApplication = await supabaseRequest(
+        `/rest/v1/reporter_applications?select=id&user_id=eq.${encodeURIComponent(body.user_id)}&status=in.(approved,active)&limit=1`,
+        { token }
+      );
+      if (!reporterApplication.response.ok) {
+        sendJson(response, reporterApplication.response.status, {
+          error: apiErrorMessage(reporterApplication.payload, "Reporter onboarding status could not be checked.")
+        });
+        return;
+      }
+      if (reporterApplication.payload?.length) {
+        const otpStatus = await supabaseRequest(
+          "/rest/v1/rpc/chowk_admin_reporter_mobile_otp_status",
+          { method: "POST", token, body: { target_users: [body.user_id] } }
+        );
+        if (!otpStatus.response.ok) {
+          sendJson(response, otpStatus.response.status, {
+            error: apiErrorMessage(otpStatus.payload, "Reporter mobile OTP status could not be verified.")
+          });
+          return;
+        }
+        if (!(otpStatus.payload || []).some((row) => row.user_id === body.user_id)) {
+          sendJson(response, 409, {
+            error: "The reporter must verify the application mobile number by SMS OTP before credentials can be issued."
+          });
+          return;
+        }
       }
       const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_issue_credential", {
         method: "POST",
@@ -3362,7 +3509,7 @@ async function adminRoute(request, response, requestUrl, session) {
         sendJson(response, 404, { error: "Credential was not found." });
         return;
       }
-      const html = await credentialPrintPage(credential, request, token);
+      const html = await renderVerifiedCredentialPrintPage(credential, request, token);
       response.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
@@ -5940,7 +6087,7 @@ async function adminRoute(request, response, requestUrl, session) {
       const applicationId = applicationPrivateDetails[1];
       const [details, documents] = await Promise.all([
         supabaseRequest(
-          `/rest/v1/reporter_application_private_details?select=mobile_number,verified_mobile_number,mobile_number_verified_at,mobile_number_verified_by,date_of_birth,age_at_application,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,coverage_area:locations!reporter_application_private_details_coverage_area_id_fkey(name),experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${applicationId}&limit=1`,
+          `/rest/v1/reporter_application_private_details?select=user_id,mobile_number,date_of_birth,age_at_application,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,coverage_area:locations!reporter_application_private_details_coverage_area_id_fkey(name),experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${applicationId}&limit=1`,
           { token }
         ),
         supabaseRequest(
@@ -5956,33 +6103,43 @@ async function adminRoute(request, response, requestUrl, session) {
           return;
         }
       }
+      const reporterUserId = details.payload?.[0]?.user_id;
+      const otpStatus = await supabaseRequest(
+        "/rest/v1/rpc/chowk_admin_reporter_mobile_otp_status",
+        {
+          method: "POST",
+          token,
+          body: { target_users: reporterUserId ? [reporterUserId] : [] }
+        }
+      );
+      if (!otpStatus.response.ok) {
+        sendJson(response, otpStatus.response.status, {
+          error: apiErrorMessage(otpStatus.payload, "Reporter mobile OTP status could not be verified.")
+        });
+        return;
+      }
       const signedDocuments = await Promise.all((documents.payload || []).map(async (document) => ({
         ...document,
         preview_url: await signedReporterApplicationDocumentUrl(document.storage_path, token)
       })));
       sendJson(response, 200, {
         success: true,
-        data: { details: details.payload?.[0] || null, documents: signedDocuments }
+        data: {
+          details: {
+            ...(details.payload?.[0] || {}),
+            mobile_otp_verified: Boolean(
+              reporterUserId && (otpStatus.payload || []).some((row) => row.user_id === reporterUserId)
+            ),
+            mobile_otp_verified_at: (otpStatus.payload || [])
+              .find((row) => row.user_id === reporterUserId)?.phone_confirmed_at || null,
+            reporter_access_active: Boolean(
+              (otpStatus.payload || []).find((row) => row.user_id === reporterUserId)
+                ?.reporter_access_active
+            )
+          },
+          documents: signedDocuments
+        }
       });
-      return;
-    }
-
-    const mobileVerification = pathname.match(
-      /^\/api\/admin\/reporter-applications\/(\d+)\/verify-mobile$/
-    );
-    if (mobileVerification && request.method === "POST") {
-      const applicationId = Number(mobileVerification[1]);
-      if (!Number.isSafeInteger(applicationId) || applicationId < 1) {
-        sendJson(response, 400, { error: "Choose a valid reporter application." });
-        return;
-      }
-      const result = await supabaseRequest(
-        "/rest/v1/rpc/chowk_admin_verify_reporter_mobile",
-        { method: "POST", token, body: { target_application: applicationId } }
-      );
-      sendJson(response, result.response.status, result.response.ok
-        ? { success: true }
-        : { error: apiErrorMessage(result.payload, "The applicant's mobile number could not be verified.") });
       return;
     }
 
@@ -8340,6 +8497,95 @@ const server = http.createServer((request, response) => {
       }
       void (async () => {
         try {
+          if (requestUrl.pathname === "/api/reporter/mobile-otp/send" && request.method === "POST") {
+            const { phone } = await reporterMobileForOtp(session.token, session.identity.id);
+            const currentStatus = await supabaseRequest(
+              "/rest/v1/rpc/chowk_reporter_mobile_otp_is_verified",
+              { method: "POST", token: session.token }
+            );
+            if (!currentStatus.response.ok) {
+              sendJson(response, currentStatus.response.status, {
+                error: apiErrorMessage(currentStatus.payload, "Mobile OTP status could not be checked.")
+              });
+              return;
+            }
+            if (currentStatus.payload === true) {
+              sendJson(response, 409, { error: "Your application mobile number is already verified by OTP." });
+              return;
+            }
+            const reservation = await supabaseRequest(
+              "/rest/v1/rpc/chowk_reporter_reserve_mobile_otp_send",
+              { method: "POST", token: session.token }
+            );
+            if (!reservation.response.ok) {
+              const errorMessage = apiErrorMessage(
+                reservation.payload,
+                "The SMS verification request could not be reserved."
+              );
+              sendJson(response, /Wait until .* before requesting another SMS code/i.test(errorMessage)
+                ? 429
+                : reservation.response.status, { error: errorMessage });
+              return;
+            }
+            const sent = await supabaseRequest("/auth/v1/user", {
+              method: "PUT",
+              token: session.token,
+              body: { phone }
+            });
+            sendJson(response, sent.response.status, sent.response.ok
+              ? { success: true, message: "A verification code was sent to your application mobile number." }
+              : { error: apiErrorMessage(sent.payload, "The mobile verification code could not be sent.") });
+            return;
+          }
+          if (requestUrl.pathname === "/api/reporter/mobile-otp/verify" && request.method === "POST") {
+            const body = await readJsonBody(request, 8 * 1024);
+            if (typeof body.code !== "string" || !/^[0-9]{6}$/.test(body.code.trim())) {
+              sendJson(response, 400, { error: "Enter the 6-digit verification code sent to your mobile number." });
+              return;
+            }
+            const { phone } = await reporterMobileForOtp(session.token, session.identity.id);
+            const verified = await supabaseRequest("/auth/v1/verify", {
+              method: "POST",
+              token: session.token,
+              body: { type: "phone_change", phone, token: body.code.trim() }
+            });
+            if (!verified.response.ok) {
+              sendJson(response, verified.response.status, {
+                error: apiErrorMessage(verified.payload, "The mobile verification code was not accepted.")
+              });
+              return;
+            }
+            const accessToken = typeof verified.payload?.access_token === "string"
+              ? verified.payload.access_token
+              : session.token;
+            const verifiedIdentity = await getIdentity(accessToken);
+            if (!verifiedIdentity || verifiedIdentity.id !== session.identity.id) {
+              sendJson(response, 502, { error: "The verified mobile session could not be confirmed." });
+              return;
+            }
+            const refreshToken = typeof verified.payload?.refresh_token === "string"
+              ? verified.payload.refresh_token
+              : getCookie(request, `${userCookie}_refresh`);
+            if (refreshToken) setSessionCookies(response, userCookie, accessToken, refreshToken);
+            const otpStatus = await supabaseRequest(
+              "/rest/v1/rpc/chowk_reporter_mobile_otp_is_verified",
+              { method: "POST", token: accessToken }
+            );
+            if (!otpStatus.response.ok) {
+              sendJson(response, otpStatus.response.status, {
+                error: apiErrorMessage(otpStatus.payload, "Verified mobile status could not be confirmed.")
+              });
+              return;
+            }
+            if (otpStatus.payload !== true) {
+              sendJson(response, 409, {
+                error: "The OTP was accepted, but it does not match the mobile number on your current approved application."
+              });
+              return;
+            }
+            sendJson(response, 200, { success: true, data: { mobile_otp_verified: true } });
+            return;
+          }
           if (requestUrl.pathname === "/api/reporter/profile/name" && request.method === "POST") {
             const body = await readJsonBody(request, 16 * 1024);
             if (!isReporterPersonName(body.full_name, 2, 120)) {
@@ -8535,6 +8781,16 @@ const server = http.createServer((request, response) => {
               });
               return;
             }
+            const otpStatus = await supabaseRequest(
+              "/rest/v1/rpc/chowk_reporter_mobile_otp_is_verified",
+              { method: "POST", token: session.token }
+            );
+            if (!otpStatus.response.ok) {
+              sendJson(response, otpStatus.response.status, {
+                error: apiErrorMessage(otpStatus.payload, "Reporter mobile OTP status could not be verified.")
+              });
+              return;
+            }
             let data = result.payload;
             if (data?.application) {
               const application = { ...data.application };
@@ -8547,7 +8803,7 @@ const server = http.createServer((request, response) => {
             if (applicationId) {
               const [privateDetails, documents, reviewRequests] = await Promise.all([
                 supabaseRequest(
-                  `/rest/v1/reporter_application_private_details?select=mobile_number,verified_mobile_number,mobile_number_verified_at,mobile_number_verified_by,date_of_birth,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${encodeURIComponent(applicationId)}&limit=1`,
+                  `/rest/v1/reporter_application_private_details?select=mobile_number,date_of_birth,emergency_contact_name,emergency_contact_relationship,emergency_contact_phone,father_first_name,father_last_name,permanent_address_line1,permanent_address_line2,permanent_address_city,permanent_address_district,permanent_address_state,permanent_address_postal_code,blood_group,masked_aadhaar_confirmed,document_processing_consent,preferred_language,coverage_localities,coverage_area_id,experience_years,experience_summary,availability,bank_account_holder,bank_name,bank_account_number,bank_ifsc&application_id=eq.${encodeURIComponent(applicationId)}&limit=1`,
                   { token: session.token }
                 ),
                 supabaseRequest(
@@ -8584,7 +8840,11 @@ const server = http.createServer((request, response) => {
             }
             sendJson(response, 200, {
               success: true,
-              data: { ...data, active_reporter_access: accessResult.payload === true }
+              data: {
+                ...data,
+                active_reporter_access: accessResult.payload === true,
+                mobile_otp_verified: otpStatus.payload === true
+              }
             });
             return;
           }

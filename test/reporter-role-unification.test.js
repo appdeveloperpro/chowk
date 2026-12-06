@@ -44,6 +44,7 @@ test("reporter workspace access is derived from active reporter records", () => 
 
   assert.match(server, /async function userHasActiveReporterAccess/);
   assert.match(server, /async function workspaceRoleForSession/);
+  assert.match(server, /session\.identity\.role === "subscriber" \|\| session\.identity\.role === "reporter"[\s\S]*?if \(reporterAccess\) return "reporter";[\s\S]*?if \(session\.identity\.role === "reporter"\) return "subscriber"/);
   assert.match(server, /identity: \{ \.\.\.session\.identity, workspace_role: workspaceRole \}/);
   assert.match(workspaceUi, /workspaceRole = identity\.workspace_role \|\| identity\.role/);
   assert.doesNotMatch(workspaceUi, /identity\.role === "reporter"/);

@@ -101,8 +101,8 @@ test("admin credential readiness validates the stored personalized acceptance co
     id: "a-different-version"
   }), false);
   assert.match(server, /reporter_profiles\?select=user_id,reporter_code/);
-  assert.match(server, /reporter_assignments\?select=user_id&effective_to=is\.null/);
-  assert.match(server, /can_issue_id_card: canIssueReporterCredential/);
+  assert.match(server, /reporter_assignments\?select=user_id,rto:rto_offices/);
+  assert.match(server, /can_issue_id_card: canIssueReporterCredential && hasReporterPhoto/);
   assert.match(server, /can_receive_authority_letter: canIssueReporterCredential/);
 });
 
@@ -211,7 +211,7 @@ test("current Reporter agreement is assigned, notified, and accepted per reporte
   assert.match(reporterWorkflowMigration, /not public\.chowk_reporter_staff_role_agreement_is_accepted\(application\.user_id\)/);
 });
 
-test("Reporter newsroom access requires current agreement, verified mobile, and a valid acknowledged letter", () => {
+test("Reporter newsroom access requires current agreement, OTP-verified mobile, and a valid acknowledged letter", () => {
   const accessCheck = reporterWorkflowMigration.match(
     /create or replace function public\.chowk_user_has_active_reporter_assignment[\s\S]*?\n\$\$;/
   )?.[0];
@@ -225,7 +225,7 @@ test("Reporter newsroom access requires current agreement, verified mobile, and 
   assert.match(reporterDashboard, /credential\.acknowledged_at/);
   assert.match(reporterDashboard, /\["approved", "active"\]\.includes\(application\.status\) \? "current"/);
   assert.match(server, /rpc\/chowk_user_has_active_reporter_access/);
-  assert.match(server, /mobile_number_verified_by/);
+  assert.match(server, /chowk_reporter_mobile_otp_is_verified/);
 });
 
 test("credential printing uses stored identity and organization snapshots", () => {

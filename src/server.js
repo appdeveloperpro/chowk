@@ -1899,10 +1899,50 @@ function isAdultOnReporterApplicationDate(dateValue) {
   return dateValue <= cutoff;
 }
 
-function reporterApplicationDetailsError(details, partial = false) {
-  const hasField = (field) => Object.hasOwn(details, field);
+const reporterApplicationDocumentTypes = [
+  "profile_photo", "aadhaar_front", "aadhaar_back", "pan_card", "bank_proof"
+];
+
+function reporterApplicationDocumentsError(documents, userId, requiredDocumentTypes, completenessMessage) {
+  const allowedDocumentTypes = new Set(reporterApplicationDocumentTypes);
+  const requiredTypes = new Set(requiredDocumentTypes);
+  const submittedTypes = new Set();
+  if (!Array.isArray(documents) || documents.length !== requiredTypes.size) {
+    return completenessMessage;
+  }
+  for (const document of documents) {
+    if (!document || typeof document !== "object" || Array.isArray(document)
+        || typeof document.document_type !== "string"
+        || !allowedDocumentTypes.has(document.document_type)
+        || !requiredTypes.has(document.document_type)
+        || submittedTypes.has(document.document_type)
+        || typeof document.storage_path !== "string"
+        || typeof document.sha256 !== "string"
+        || !/^[a-f0-9]{64}$/.test(document.sha256)
+        || !["image/jpeg", "image/png", "application/pdf"].includes(document.mime_type)
+        || (document.document_type === "profile_photo"
+          && !["image/jpeg", "image/png"].includes(document.mime_type))) {
+      return "A reporter application document is missing or invalid.";
+    }
+    const pathPrefix = `applications/${userId}/${document.document_type}/`;
+    const storedFileName = document.storage_path.startsWith(pathPrefix)
+      ? document.storage_path.slice(pathPrefix.length)
+      : "";
+    if (!/^[0-9a-f-]{36}\.(jpg|png|pdf)$/.test(storedFileName)
+        || (document.mime_type === "image/jpeg" && !storedFileName.endsWith(".jpg"))
+        || (document.mime_type === "image/png" && !storedFileName.endsWith(".png"))
+        || (document.mime_type === "application/pdf" && !storedFileName.endsWith(".pdf"))) {
+      return "A reporter application document is missing or invalid.";
+    }
+    submittedTypes.add(document.document_type);
+  }
+  if (submittedTypes.size !== requiredTypes.size) return completenessMessage;
+  return "";
+}
+
+function reporterApplicationDetailsError(details, partial = false, partialFields = new Set()) {
   const validWhenRequired = (field, validator) => {
-    if (partial && !hasField(field)) return true;
+    if (partial && !partialFields.has(field)) return true;
     return validator(details[field]);
   };
 
@@ -1936,12 +1976,12 @@ function reporterApplicationDetailsError(details, partial = false) {
         && value.trim().length >= 2 && value.trim().length <= maximum)) {
       return `Enter your permanent address ${label}.`;
     }
+  }
+  if (!partial || partialFields.has("permanent_address_line2")) {
     const addressLine2 = details.permanent_address_line2;
-    if ((partial && hasField("permanent_address_line2") || !partial)
-        && typeof addressLine2 !== "string"
-        || typeof addressLine2 === "string"
-          && addressLine2.trim() !== ""
-          && (addressLine2.trim().length < 2 || addressLine2.trim().length > 160)) {
+    if (typeof addressLine2 !== "string"
+        || (addressLine2.trim() !== ""
+          && (addressLine2.trim().length < 2 || addressLine2.trim().length > 160))) {
       return "Enter a valid area or locality, or leave it blank.";
     }
   }
@@ -1958,6 +1998,23 @@ function reporterApplicationDetailsError(details, partial = false) {
   }
   if (!validWhenRequired("bank_account_holder", (value) => isReporterPersonName(value, 2, 120))) {
     return "Enter a valid bank account holder name.";
+  }
+  if (!validWhenRequired("bank_name", (value) =>
+    typeof value === "string" && value.trim().length >= 2 && value.trim().length <= 160)) {
+    return "Enter a valid bank name.";
+  }
+  if (!validWhenRequired("bank_account_number", (value) =>
+    typeof value === "string" && /^[0-9]{6,24}$/.test(value.replace(/\s/g, "")))) {
+    return "Enter a valid bank account number using 6 to 24 digits.";
+  }
+  if (!validWhenRequired("bank_ifsc", (value) =>
+    typeof value === "string" && /^[A-Z]{4}0[A-Z0-9]{6}$/.test(value.trim().toUpperCase()))) {
+    return "Enter a valid 11-character IFSC code.";
+  }
+  if (!partial
+      && (details.masked_aadhaar_confirmed !== true
+        || details.document_processing_consent !== true)) {
+    return "Confirm the Aadhaar masking and document privacy notice.";
   }
   return "";
 }
@@ -4342,36 +4399,36 @@ async function adminRoute(request, response, requestUrl, session) {
       );
       if (requestedRole === "all" || requestedRole === "reporter") {
         requests.push(
-          supabaseRequest(
-            "/rest/v1/reporter_applications?select=id,user_id,status,created_at&status=in.(approved,active)&order=created_at.desc&limit=1000",
+          supabaseRequestAll(
+            "/rest/v1/reporter_applications?select=id,user_id,status,created_at&status=in.(approved,active)&order=created_at.desc,id.desc",
             { token }
           ).then((result) => ({ kind: "reporter-applications", result })),
-          supabaseRequest(
-            "/rest/v1/reporter_service_agreement_issues?select=id,application_id,user_id,agreement_version,agreement_sha256,status,published_at,document_sha256&order=published_at.desc&limit=1000",
+          supabaseRequestAll(
+            "/rest/v1/reporter_service_agreement_issues?select=id,application_id,user_id,agreement_version,agreement_sha256,status,published_at,document_sha256&order=published_at.desc,id.desc",
             { token }
           ).then((result) => ({ kind: "reporter-issues", result })),
-          supabaseRequest(
-            "/rest/v1/reporter_service_agreement_acceptances?select=id,issue_id,user_id,application_id,agreement_version,agreement_sha256,signer_name,accepted_at,generated_document_sha256&order=accepted_at.desc&limit=1000",
+          supabaseRequestAll(
+            "/rest/v1/reporter_service_agreement_acceptances?select=id,issue_id,user_id,application_id,agreement_version,agreement_sha256,signer_name,accepted_at,generated_document_sha256&order=accepted_at.desc,id.desc",
             { token }
           ).then((result) => ({ kind: "reporter-acceptances", result })),
-          supabaseRequest(
-            "/rest/v1/reporter_job_agreement_assignments?select=id,application_id,user_id,agreement_version_id,status,assigned_at,notified_at,accepted_at,reminder_count&order=assigned_at.desc&limit=1000",
+          supabaseRequestAll(
+            "/rest/v1/reporter_job_agreement_assignments?select=id,application_id,user_id,agreement_version_id,status,assigned_at,notified_at,accepted_at,reminder_count&order=assigned_at.desc,id.desc",
             { token }
           ).then((result) => ({ kind: "reporter-assignments", result }))
         );
       }
       if (requestedRole === "all" || supportedRoles.has(requestedRole)) {
         requests.push(
-          supabaseRequest(
-            "/rest/v1/staff_role_agreement_acceptances?select=id,user_id,role,agreement_version_id,agreement_version,agreement_sha256,rendered_content,rendered_sha256,signer_name,accepted_at&order=accepted_at.desc&limit=1000",
+          supabaseRequestAll(
+            "/rest/v1/staff_role_agreement_acceptances?select=id,user_id,role,agreement_version_id,agreement_version,agreement_sha256,rendered_content,rendered_sha256,signer_name,accepted_at&order=accepted_at.desc,id.desc",
             { token }
           ).then((result) => ({ kind: "staff-acceptances", result })),
-          supabaseRequest(
-            "/rest/v1/staff_onboarding?select=*&limit=1000",
+          supabaseRequestAll(
+            "/rest/v1/staff_onboarding?select=*&order=user_id.asc",
             { token }
           ).then((result) => ({ kind: "staff-onboarding", result })),
-          supabaseRequest(
-            "/rest/v1/staff_role_agreement_versions?select=id,role,version,status,sha256,published_at,template_content,terms_snapshot&order=created_at.desc&limit=1000",
+          supabaseRequestAll(
+            "/rest/v1/staff_role_agreement_versions?select=id,role,version,status,sha256,published_at,template_content,terms_snapshot&order=created_at.desc,id.desc",
             { token }
           ).then((result) => ({ kind: "staff-versions", result }))
         );
@@ -8927,28 +8984,50 @@ const server = http.createServer((request, response) => {
               sendJson(response, 400, { error: "Complete the required application details and document confirmations." });
               return;
             }
+            const isResubmission = currentApplication?.status === "needs_information";
+            const reviewRequests = currentApplication?.review_requests;
+            if (isResubmission && !Array.isArray(reviewRequests)) {
+              sendJson(response, 409, { error: "Requested application updates could not be loaded. Refresh and try again." });
+              return;
+            }
+            const requestedFields = new Set((reviewRequests || [])
+              .map((item) => item?.field)
+              .filter((field) => typeof field === "string"));
             const detailsError = reporterApplicationDetailsError(
               body.private_details,
-              currentApplication?.status === "needs_information"
+              isResubmission,
+              requestedFields
             );
             if (detailsError) {
               sendJson(response, 400, { error: detailsError });
               return;
             }
-            const allowedDocumentTypes = new Set([
-              "profile_photo", "aadhaar_front", "aadhaar_back", "pan_card", "bank_proof"
-            ]);
-            const submittedDocumentTypes = new Set();
-            if (body.application_documents.some((document) => {
-              if (!document || typeof document.document_type !== "string"
-                  || !allowedDocumentTypes.has(document.document_type)
-                  || submittedDocumentTypes.has(document.document_type)) {
-                return true;
+            const confirmationRequired = !isResubmission || requestedFields.has("bank_account_number");
+            if (confirmationRequired) {
+              const accountNumber = String(body.private_details.bank_account_number || "").replace(/\s/g, "");
+              const confirmation = typeof body.bank_account_number_confirmation === "string"
+                ? body.bank_account_number_confirmation.replace(/\s/g, "")
+                : "";
+              if (!confirmation || confirmation !== accountNumber) {
+                sendJson(response, 400, { error: "Bank account numbers do not match." });
+                return;
               }
-              submittedDocumentTypes.add(document.document_type);
-              return false;
-            })) {
-              sendJson(response, 400, { error: "The application contains an invalid or repeated document." });
+            }
+            const requiredDocumentTypes = isResubmission
+              ? reviewRequests
+                .filter((item) => item?.kind === "reupload")
+                .map((item) => item.field)
+              : reporterApplicationDocumentTypes;
+            const documentsError = reporterApplicationDocumentsError(
+              body.application_documents,
+              session.identity.id,
+              requiredDocumentTypes,
+              isResubmission
+                ? "Upload each document requested for reupload, and no other documents."
+                : "Upload a profile photo, both Aadhaar sides, PAN card and bank proof."
+            );
+            if (documentsError) {
+              sendJson(response, 400, { error: documentsError });
               return;
             }
             const stateId = Number(body.state_id);

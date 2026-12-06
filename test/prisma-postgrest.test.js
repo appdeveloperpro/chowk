@@ -109,6 +109,45 @@ test("Prisma adapter SQL permission errors retain their HTTP 403 status", () => 
   }), 403);
 });
 
+test("Prisma adapter exposes safe PostgreSQL validation messages instead of generic server errors", async () => {
+  const error = {
+    code: "P2010",
+    meta: {
+      driverAdapterError: {
+        cause: {
+          code: "22023",
+          message: "ERROR: Choose an active Coverage Area within the selected District"
+        }
+      }
+    }
+  };
+  assert.equal(statusForError(error), 400);
+  const response = errorResponse(error, 400);
+  assert.equal(response.status, 400);
+  assert.equal(
+    (await response.json()).message,
+    "Choose an active Coverage Area within the selected District"
+  );
+});
+
+test("known Reporter location constraint failures are returned as actionable client errors", async () => {
+  const error = {
+    code: "P2010",
+    meta: {
+      driverAdapterError: {
+        cause: {
+          code: "23514",
+          message: "ERROR: Choose a Coverage Area within the selected District"
+        }
+      }
+    }
+  };
+  assert.equal(statusForError(error), 400);
+  const response = errorResponse(error, 400);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).message, "Choose a Coverage Area within the selected District");
+});
+
 test("agreement acceptance conflicts identify missing organization rendering migrations", async () => {
   const response = errorResponse({
     code: "P2010",

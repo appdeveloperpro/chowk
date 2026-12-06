@@ -30,6 +30,32 @@ test("permanent address line two is optional in the UI and server validation", (
   assert.match(reporterSchema, /length\(trim\(coalesce\(private_details ->> 'permanent_address_line2', ''\)\)\) > 160/);
 });
 
+test("Reporter submission validates bank details, consent and all required documents before RPC", () => {
+  assert.match(server, /"bank_name"[\s\S]*?Enter a valid bank name\./);
+  assert.match(server, /"bank_account_number"[\s\S]*?Enter a valid bank account number/);
+  assert.match(server, /"bank_ifsc"[\s\S]*?Enter a valid 11-character IFSC code\./);
+  assert.match(server, /details\.masked_aadhaar_confirmed !== true[\s\S]*?details\.document_processing_consent !== true/);
+  assert.match(server, /bank_account_number_confirmation/);
+  assert.match(server, /reporterApplicationDocumentsError\(/);
+  assert.match(reporter, /bank_account_number_confirmation: String\(values\.get\("bank_account_number_confirm"\)/);
+});
+
+test("requested Reporter resubmissions validate only requested fields and documents", () => {
+  assert.match(server, /partial && !partialFields\.has\(field\)/);
+  assert.match(server, /reviewRequests\s*\.filter\(\(item\) => item\?\.kind === "reupload"\)/);
+  assert.match(reporter, /control\.name === "bank_account_number_confirm"\s*\?\s*"bank_account_number"/);
+});
+
+test("admin agreement records use stable paginated queries without a 1000-row cap", () => {
+  const recordsStart = server.indexOf('if (pathname === "/api/admin/agreement-records"');
+  const recordsEnd = server.indexOf('if (pathname === "/api/admin/', recordsStart + 1);
+  const endpoint = server.slice(recordsStart, recordsEnd);
+  assert.ok(recordsStart >= 0);
+  assert.match(endpoint, /supabaseRequestAll\(/);
+  assert.doesNotMatch(endpoint, /limit=1000/);
+  assert.match(endpoint, /order=accepted_at\.desc,id\.desc/);
+});
+
 test("ambiguous submissions reconcile application state without deleting their documents", () => {
   assert.match(reporter, /async function request\(path, method = "GET", body, timeoutMs = 45_000\)/);
   assert.match(reporter, /RequestNetworkError/);

@@ -1019,7 +1019,11 @@ function renderApplicationForm(action, existing = null) {
 
       steps.forEach((step) => {
         [...step.querySelectorAll("input[name], select[name], textarea[name]")].forEach((control) => {
-          const name = control.name === "preferred_location" ? "coverage_localities" : control.name;
+          const name = control.name === "preferred_location"
+            ? "coverage_localities"
+            : control.name === "bank_account_number_confirm"
+              ? "bank_account_number"
+              : control.name;
           const visible = name === "details_confirmed" || visibleNames.has(name);
           const field = control === cropper.input
             ? photoGroup
@@ -1426,6 +1430,7 @@ function renderApplicationForm(action, existing = null) {
         state_id: values.get("state_id"),
         rto_office_id: values.get("rto_office_id"),
         application_id: existing?.id || null,
+        bank_account_number_confirmation: String(values.get("bank_account_number_confirm") || "").replace(/\s/g, ""),
         private_details: collectPrivateDetails(values)
       };
       payload.application_documents = uploadedDocuments;

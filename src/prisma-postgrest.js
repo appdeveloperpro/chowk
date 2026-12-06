@@ -5,6 +5,23 @@ const { modelsByName, modelsByTable } = require("./prisma-schema");
 const verifiedTokens = new Map();
 const tokenCacheLifetimeMs = 30_000;
 const tokenCacheLimit = 500;
+const safeValidationMessages = [
+  "Enter a valid mobile number and date of birth, and choose a Coverage Area",
+  "Enter a valid date of birth and Coverage Area",
+  "Date of birth cannot be in the future",
+  "Choose an active Coverage Area within the selected District",
+  "Choose an active District within the selected State",
+  "Choose a Coverage Area within the selected District",
+  "Reporter contact, coverage and document details are required",
+  "Confirm the Aadhaar masking and document privacy notice",
+  "Upload a profile photo, both Aadhaar sides, PAN card and bank proof",
+  "A reporter application document is missing or invalid",
+  "Enter the father name and complete permanent address, including a valid 6-digit PIN/ZIP code",
+  "Confirm that your application details are accurate",
+  "The reporter position is assigned by the review team",
+  "Select an active state",
+  "Select an active RTO in the selected state"
+];
 
 function response(status, payload, headers = {}) {
   const body = status === 204 || status === 304 || payload === null
@@ -34,6 +51,12 @@ function errorResponse(error, status = 400) {
     message = "The database agreement renderer is missing organization personalization. Apply migration 0121_reporter_agreement_organization_details.sql, then reload and try again.";
   } else if (databaseCode === "23514" && /The reviewed agreement copy changed/.test(databaseMessage)) {
     message = "The agreement changed after it was loaded. Refresh the page, review the current copy, and accept it again.";
+  } else if (databaseCode === "23514"
+      && safeValidationMessages.some((safeMessage) => databaseMessage.includes(safeMessage))) {
+    message = safeValidationMessages.find((safeMessage) => databaseMessage.includes(safeMessage));
+  } else if (databaseCode === "22023") {
+    message = safeValidationMessages.find((safeMessage) => databaseMessage.includes(safeMessage))
+      || "The submitted information failed validation. Review the required details and documents, then try again.";
   } else if (status === 400) {
     message = "The database request is invalid.";
   } else if (status === 403) {
@@ -659,10 +682,17 @@ async function executeRpcRequest(transaction, functionName, body) {
 function statusForError(error) {
   if (error.status) return error.status;
   const code = error.meta?.driverAdapterError?.cause?.code || error.meta?.code || error.code;
+  const databaseMessage = error.meta?.driverAdapterError?.cause?.message
+    || error.meta?.message
+    || error.message
+    || "";
+  if (code === "23514"
+      && safeValidationMessages.some((safeMessage) => databaseMessage.includes(safeMessage))) return 400;
   if (code === "PGRST202") return 404;
   if (["P2002", "P2003", "23505", "23503", "23514"].includes(code)) return 409;
   if (code === "P2025") return 404;
   if (code === "42501") return 403;
+  if (typeof code === "string" && code.startsWith("22")) return 400;
   if (code === "PGRST203") return 300;
   if (error.name === "PrismaClientValidationError" || code === "22P02") return 400;
   if (!code) return 400;

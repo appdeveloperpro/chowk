@@ -595,6 +595,7 @@ function renderApplicationForm(action, existing = null) {
   );
 
   const form = element("form", "reporter-form-grid");
+  form.noValidate = true;
   const applicationFiles = new Map();
   const persistedDocuments = new Map();
   const pendingDraftUploads = new Map();
@@ -1106,6 +1107,25 @@ function renderApplicationForm(action, existing = null) {
       if (invalidField) invalidField.reportValidity();
       return !invalidField;
     };
+    const validateApplicationSteps = () => {
+      const bankFieldsRequired = bankAccountConfirmationRequired();
+      accountNumber.required = bankFieldsRequired;
+      accountNumberConfirm.required = bankFieldsRequired;
+      for (let index = 0; index < steps.length; index += 1) {
+        const invalidField = [...steps[index].querySelectorAll("input, select, textarea")]
+          .find((field) => !field.disabled && !field.checkValidity());
+        if (invalidField) {
+          summary.hidden = true;
+          activeStep = index;
+          updateSteps();
+          invalidField.reportValidity();
+          applicationPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+          return false;
+        }
+      }
+      updateSteps();
+      return true;
+    };
     nextButton.addEventListener("click", async () => {
       if (!validateCurrentStep()) return;
       nextButton.disabled = true;
@@ -1338,7 +1358,7 @@ function renderApplicationForm(action, existing = null) {
       returnToBankAccountConfirmation();
       return;
     }
-    if (!validateLastStep()) return;
+    if (!validateApplicationSteps()) return;
     if (summary.hidden) {
       const values = new FormData(form);
       const selectedState = options.states.find((state) => String(state.id) === String(values.get("state_id")));
@@ -1517,13 +1537,6 @@ function renderApplicationForm(action, existing = null) {
     }
   });
 
-  function validateLastStep() {
-    if (!steps.length) return form.reportValidity();
-    const invalidField = [...steps[activeStep].querySelectorAll("input, select, textarea")]
-      .find((field) => !field.checkValidity());
-    if (invalidField) invalidField.reportValidity();
-    return !invalidField;
-  }
 }
 
 function renderTargetedReporterResubmission(application) {

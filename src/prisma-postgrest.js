@@ -36,9 +36,13 @@ function response(status, payload, headers = {}) {
   });
 }
 
+function databaseErrorCode(error) {
+  return error.meta?.driverAdapterError?.cause?.code || error.meta?.code || error.code;
+}
+
 function errorResponse(error, status = 400) {
   const code = error.code || error.meta?.code;
-  const databaseCode = error.meta?.driverAdapterError?.cause?.code || error.meta?.code || error.code;
+  const databaseCode = databaseErrorCode(error);
   const databaseMessage = error.meta?.driverAdapterError?.cause?.message
     || error.meta?.message
     || error.message
@@ -68,10 +72,17 @@ function errorResponse(error, status = 400) {
   } else {
     message = "The database request could not be completed.";
   }
-  return response(status, {
+  const payload = {
     code: code || "PGRST",
     message
-  });
+  };
+  if (status >= 500
+      && databaseCode !== code
+      && typeof databaseCode === "string"
+      && /^[A-Z0-9]{5}$/.test(databaseCode)) {
+    payload.database_code = databaseCode;
+  }
+  return response(status, payload);
 }
 
 function quotedIdentifier(value) {
@@ -681,7 +692,7 @@ async function executeRpcRequest(transaction, functionName, body) {
 
 function statusForError(error) {
   if (error.status) return error.status;
-  const code = error.meta?.driverAdapterError?.cause?.code || error.meta?.code || error.code;
+  const code = databaseErrorCode(error);
   const databaseMessage = error.meta?.driverAdapterError?.cause?.message
     || error.meta?.message
     || error.message
@@ -734,7 +745,7 @@ async function prismaPostgrestRequest(endpoint, options, { url, apiKey, requestC
     if (status >= 500) {
       console.error("Prisma app-data request failed:", {
         endpoint: parsedUrl.pathname,
-        code: error.code || error.meta?.code || "unknown"
+        code: databaseErrorCode(error) || "unknown"
       });
     }
     return errorResponse(error, status);
@@ -742,6 +753,7 @@ async function prismaPostgrestRequest(endpoint, options, { url, apiKey, requestC
 }
 
 module.exports = {
+  databaseErrorCode,
   errorResponse,
   executeRpcRequest,
   prismaPostgrestRequest,

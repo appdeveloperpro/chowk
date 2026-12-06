@@ -1040,6 +1040,18 @@ function apiErrorMessage(payload, fallback) {
     payload?.error || fallback;
 }
 
+function dedupeReporterNotifications(notifications) {
+  const seen = new Set();
+  return notifications.filter((notification) => {
+    const title = String(notification.title || "").trim().toLowerCase();
+    const message = String(notification.message || "").trim().replace(/\s+/g, " ").toLowerCase();
+    const key = `${title}\u0000${message}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function validateReporterPositionRecord(record, isCreate) {
   if (isCreate || record.name !== undefined) {
     if (typeof record.name !== "string" || record.name.trim().length < 2 || record.name.trim().length > 80) {
@@ -8705,11 +8717,11 @@ const server = http.createServer((request, response) => {
           }
           if (requestUrl.pathname === "/api/reporter/notifications" && request.method === "GET") {
             const notifications = await supabaseRequest(
-              `/rest/v1/user_notifications?select=id,title,message,action,is_read,created_at&user_id=eq.${encodeURIComponent(session.identity.id)}&action=eq.%2Freporter&order=created_at.desc&limit=20`,
+              `/rest/v1/user_notifications?select=id,title,message,action,is_read,created_at&user_id=eq.${encodeURIComponent(session.identity.id)}&action=eq.%2Freporter&order=created_at.desc,id.desc&limit=50`,
               { token: session.token }
             );
             sendJson(response, notifications.response.status, notifications.response.ok
-              ? { success: true, data: notifications.payload || [] }
+              ? { success: true, data: dedupeReporterNotifications(notifications.payload || []).slice(0, 20) }
               : { error: apiErrorMessage(notifications.payload, "Application updates could not be loaded.") });
             return;
           }
@@ -9313,6 +9325,7 @@ const server = http.createServer((request, response) => {
                 organizationResult.payload?.[0] || {}
               );
               const renderedSha256 = createHash("sha256").update(resolvedContent, "utf8").digest("hex");
+              const hasPriorAcceptance = (acceptanceResult.payload || []).length > 0;
               const acceptance = (acceptanceResult.payload || []).find((item) =>
                 item.agreement_version_id === agreement.id
                 && item.agreement_sha256 === agreement.sha256
@@ -9335,8 +9348,9 @@ const server = http.createServer((request, response) => {
                     assignment_id: assignment.id,
                     assigned_at: assignment.assigned_at,
                     notified_at: assignment.notified_at,
+                    previous_acceptance_exists: hasPriorAcceptance,
                     name_edit_allowed: session.identity.role === "subscriber"
-                      && !(acceptanceResult.payload || []).length,
+                      && !hasPriorAcceptance,
                     accepted_at: acceptance?.accepted_at || null
                   }
                 }
@@ -9413,9 +9427,19 @@ const server = http.createServer((request, response) => {
                 target_acceptance_statement: body.acceptance_statement
               }
             });
+            const acceptanceError = apiErrorMessage(
+              accepted.payload,
+              "The Reporter job agreement could not be accepted."
+            );
+            const databaseCode = accepted.payload?.database_code;
+            const errorReference = accepted.response.status >= 500
+                && typeof databaseCode === "string"
+                && /^[A-Z0-9]{5}$/.test(databaseCode)
+              ? ` (error code: ${databaseCode})`
+              : "";
             sendJson(response, accepted.response.status, accepted.response.ok
               ? { success: true }
-              : { error: apiErrorMessage(accepted.payload, "The Reporter job agreement could not be accepted.") });
+              : { error: `${acceptanceError}${errorReference}` });
             return;
           }
           const acknowledgement = requestUrl.pathname.match(/^\/api\/reporter\/credentials\/(\d+)\/acknowledge$/);

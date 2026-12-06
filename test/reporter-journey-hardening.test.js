@@ -12,6 +12,7 @@ const reporterPage = read("../public/reporter.html");
 const server = read("../src/server.js");
 const migration = read("../supabase/migrations/0112_reporter_journey_reliability.sql");
 const reporterSchema = read("../supabase/migrations/0038_reporter_parent_and_permanent_address.sql");
+const notificationDeduplicationMigration = read("../supabase/migrations/0122_reporter_notification_deduplication.sql");
 
 test("editing either password clears stale confirmation validity", () => {
   assert.match(auth, /form\.elements\.password\.addEventListener\("input", \(\) => \{\s*form\.elements\.confirmPassword\.setCustomValidity\(""\)/);
@@ -81,6 +82,26 @@ test("reporter status notifications are scoped, readable and idempotent", () => 
   assert.match(migration, /on conflict \(user_id, event_key\) do nothing/);
   assert.match(server, /user_id=eq\.\$\{encodeURIComponent\(session\.identity\.id\)\}[\s\S]{0,180}action=eq\.%2Freporter/);
   assert.match(reporter, /\/api\/reporter\/notifications\/\$\{notification\.id\}\/read/);
+  assert.match(notificationDeduplicationMigration, /before insert on public\.user_notifications/);
+  assert.match(notificationDeduplicationMigration, /reporter-job-agreement-version:/);
+  assert.match(server, /dedupeReporterNotifications\(notifications\.payload \|\| \[\]\)\.slice\(0, 20\)/);
+});
+
+test("reporter dashboard keeps only the newest copy of duplicate update notices", () => {
+  const helperSource = server.match(
+    /function dedupeReporterNotifications\(notifications\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(helperSource, "Reporter notification dedupe helper should exist");
+  const dedupeReporterNotifications = new Function(
+    `${helperSource}; return dedupeReporterNotifications;`
+  )();
+  const notifications = [
+    { id: 8, title: "Reporter job agreement ready", message: "Review version v1.0", created_at: "2026-12-07T03:48:00Z" },
+    { id: 7, title: "Reporter job agreement ready", message: "Review version v1.0", created_at: "2026-12-07T02:51:00Z" },
+    { id: 6, title: "Reporter application approved", message: "Your application was approved." }
+  ];
+
+  assert.deepEqual(dedupeReporterNotifications(notifications), [notifications[0], notifications[2]]);
 });
 
 test("drafts expire after 90 days and have a scheduled cleanup function", () => {
@@ -105,7 +126,9 @@ test("name correction is guarded by subscriber and agreement acceptance state", 
   assert.match(migration, /chowk_reporter_update_own_name/);
   assert.match(migration, /current_role <> 'subscriber'/);
   assert.match(migration, /The account name cannot be changed after accepting a Reporter job agreement/);
+  assert.match(server, /previous_acceptance_exists: hasPriorAcceptance/);
   assert.match(reporter, /\/api\/reporter\/profile\/name/);
+  assert.match(reporter, /agreement\.previous_acceptance_exists[\s\S]*?does not match this current personalized copy[\s\S]*?This version still needs acceptance/);
 });
 
 test("accepted agreement receipt PDF includes the recorded personalized copy", async () => {

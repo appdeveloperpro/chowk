@@ -2,7 +2,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { errorResponse, executeRpcRequest, statusForError, tableQuery } = require("../src/prisma-postgrest");
+const {
+  databaseErrorCode,
+  errorResponse,
+  executeRpcRequest,
+  statusForError,
+  tableQuery
+} = require("../src/prisma-postgrest");
 const { modelsByTable } = require("../src/prisma-schema");
 
 test("Prisma RPC serializes JSONB arrays before binding them", async () => {
@@ -107,6 +113,32 @@ test("Prisma adapter SQL permission errors retain their HTTP 403 status", () => 
     code: "P2039",
     meta: { driverAdapterError: { cause: { code: "42501" } } }
   }), 403);
+});
+
+test("Prisma adapter diagnostics use the underlying PostgreSQL error code", () => {
+  assert.equal(databaseErrorCode({
+    code: "P2010",
+    meta: { driverAdapterError: { cause: { code: "P0002" } } }
+  }), "P0002");
+});
+
+test("Prisma adapter exposes only the underlying database code for server failures", async () => {
+  const response = errorResponse({
+    code: "P2010",
+    meta: {
+      driverAdapterError: {
+        cause: {
+          code: "42703",
+          message: "ERROR: private database details"
+        }
+      }
+    }
+  }, 500);
+  const payload = await response.json();
+
+  assert.equal(payload.database_code, "42703");
+  assert.equal(payload.message, "The database request could not be completed.");
+  assert.doesNotMatch(JSON.stringify(payload), /private database details/);
 });
 
 test("Prisma adapter exposes safe PostgreSQL validation messages instead of generic server errors", async () => {

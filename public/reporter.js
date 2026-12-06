@@ -2169,7 +2169,9 @@ function renderReporterJobAgreement(application) {
       panel.append(element(
         "p",
         "reporter-review-note",
-        "Your account name cannot be changed here because a Reporter job agreement was already accepted. Contact an administrator if it needs correction."
+        agreement.previous_acceptance_exists
+          ? "A prior Reporter agreement acceptance is on record, but it does not match this current personalized copy. This version still needs acceptance. Your account name cannot be changed here; contact an administrator if it is incorrect."
+          : "Your account name cannot be changed here. Contact an administrator if it is incorrect."
       ));
     }
 

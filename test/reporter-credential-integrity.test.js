@@ -5,6 +5,7 @@ const test = require("node:test");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
 const migration = read("../supabase/migrations/0120_reporter_credential_integrity.sql");
+const mobileCorrectionMigration = read("../supabase/migrations/0125_reporter_mobile_correction_before_otp.sql");
 const server = read("../src/server.js");
 const reporter = read("../public/reporter.js");
 const admin = read("../public/admin-dashboard.js");
@@ -17,6 +18,22 @@ test("SMS OTP sending is agreement-first and rate-limited persistently", () => {
   assert.match(server, /chowk_reporter_reserve_mobile_otp_send/);
   assert.match(reporter, /Accept the current Reporter job agreement before requesting an SMS verification code/);
   assert.match(reporter, /pattern: "\[0-9\]\{6\}"/);
+});
+
+test("applicants can correct an unverified current application mobile before OTP", () => {
+  assert.match(mobileCorrectionMigration, /application\.status in \('approved', 'active'\)/);
+  assert.match(mobileCorrectionMigration, /chowk_reporter_mobile_is_verified\(actor\)/);
+  assert.match(mobileCorrectionMigration, /where details\.application_id = current_application_id/);
+  assert.match(mobileCorrectionMigration, /set mobile_number = target_mobile/);
+  assert.match(mobileCorrectionMigration, /grant execute on function public\.chowk_reporter_update_application_mobile\(text\)\s+to authenticated/);
+  assert.match(server, /\/api\/reporter\/mobile-otp\/update-number/);
+  assert.match(reporter, /Wrong number\? Update the application mobile below/);
+  assert.match(reporter, /\/api\/reporter\/mobile-otp\/update-number/);
+});
+
+test("new application mobile is not silently copied from the account phone", () => {
+  assert.match(reporter, /const mobileNumber = addField\(profileStep, "Primary mobile number", "mobile_number", "tel", savedMobile,/);
+  assert.doesNotMatch(reporter, /savedMobile\s*\|\|\s*accountMobile/);
 });
 
 test("reporter credentials require verified organization identity and complete issuance details", () => {

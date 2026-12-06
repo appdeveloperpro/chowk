@@ -703,10 +703,9 @@ function renderApplicationForm(action, existing = null) {
     );
     profileStep.append(accountSummary);
     profileStep.append(element("p", "reporter-required-hint reporter-field-full", "Fields marked * are required."));
-    const accountMobile = String(identity.phone || "").replace(/\D/g, "").slice(-10);
     const savedMobile = String(existing?.private_details?.mobile_number || "").replace(/\D/g, "").slice(-10);
-    const mobileNumber = addField(profileStep, "Primary mobile number", "mobile_number", "tel", savedMobile || accountMobile, { minLength: 10, maxLength: 10, pattern: "[0-9]{10}", inputMode: "numeric", autocomplete: "tel" });
-    mobileNumber.closest(".reporter-field").append(element("small", "reporter-field-help", "Enter 10 digits without spaces or a country code."));
+    const mobileNumber = addField(profileStep, "Primary mobile number", "mobile_number", "tel", savedMobile, { minLength: 10, maxLength: 10, pattern: "[0-9]{10}", inputMode: "numeric", autocomplete: "tel" });
+    mobileNumber.closest(".reporter-field").append(element("small", "reporter-field-help", "Enter the 10-digit number for this application. It must be able to receive the SMS OTP."));
     highlightRequestedField("mobile_number", mobileNumber);
     const dateOfBirth = addField(profileStep, "Date of birth", "date_of_birth", "date", existing?.private_details?.date_of_birth || "", { max: reporterTodayValue(), autocomplete: "bday" });
     dateOfBirth.closest(".reporter-field").append(element("small", "reporter-field-help", "Applicants must be at least 18 years old."));
@@ -2061,6 +2060,41 @@ function renderReporterMobileOtp(application) {
       });
       panel.append(form);
     }
+  }
+  if (reporterData.mobile_otp_verified !== true) {
+    panel.append(element(
+      "p",
+      "reporter-card-copy",
+      "Wrong number? Update the application mobile below. If the agreement includes the old number, review and accept the updated copy before requesting OTP."
+    ));
+    const updateForm = element("form", "staff-agreement-form");
+    const newMobile = addField(updateForm, "Correct 10-digit application mobile number", "mobile_number", "tel", "", {
+      minLength: 10,
+      maxLength: 10,
+      pattern: "[0-9]{10}",
+      inputMode: "numeric",
+      autocomplete: "tel"
+    });
+    newMobile.required = true;
+    const updateButton = element("button", "reporter-button secondary", "Update mobile number");
+    updateButton.type = "submit";
+    updateForm.append(updateButton);
+    updateForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      updateButton.disabled = true;
+      try {
+        await request("/api/reporter/mobile-otp/update-number", "POST", {
+          mobile_number: newMobile.value.trim()
+        });
+        reporterOtpSentFor = "";
+        showMessage("Application mobile updated. Review and accept the current agreement before requesting OTP.", true);
+        await loadReporterDesk();
+      } catch (error) {
+        showMessage(error.message);
+        updateButton.disabled = false;
+      }
+    });
+    panel.append(updateForm);
   }
   statusPanel.append(panel);
 }

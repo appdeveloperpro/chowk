@@ -8619,6 +8619,25 @@ const server = http.createServer((request, response) => {
       }
       void (async () => {
         try {
+          if (requestUrl.pathname === "/api/reporter/mobile-otp/update-number" && request.method === "POST") {
+            const body = await readJsonBody(request, 8 * 1024);
+            if (typeof body.mobile_number !== "string" || !/^[0-9]{10}$/.test(body.mobile_number.trim())) {
+              sendJson(response, 400, { error: "Enter a valid 10-digit mobile number." });
+              return;
+            }
+            const updated = await supabaseRequest(
+              "/rest/v1/rpc/chowk_reporter_update_application_mobile",
+              {
+                method: "POST",
+                token: session.token,
+                body: { target_mobile: body.mobile_number.trim() }
+              }
+            );
+            sendJson(response, updated.response.status, updated.response.ok
+              ? { success: true }
+              : { error: apiErrorMessage(updated.payload, "The application mobile number could not be updated.") });
+            return;
+          }
           if (requestUrl.pathname === "/api/reporter/mobile-otp/send" && request.method === "POST") {
             const { phone } = await reporterMobileForOtp(session.token, session.identity.id);
             const currentStatus = await supabaseRequest(

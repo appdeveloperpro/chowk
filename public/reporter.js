@@ -28,6 +28,38 @@ function element(tag, className, text) {
   return node;
 }
 
+function formatReporterAgreementForDisplay(content) {
+  const lines = String(content || "").replace(/\r\n?/g, "\n").split("\n");
+  const formatted = [];
+  let paragraph = [];
+  const flushParagraph = () => {
+    if (paragraph.length) {
+      formatted.push(paragraph.join(" "));
+      paragraph = [];
+    }
+  };
+  const startsStructuredLine = /^(?:\d+(?:\.\d+)*\.?\s|Schedule\s+[A-Z]\b|Background\b|Signatures\b|For\s+Chowk\b|Reporter\b|Witness\s+\d+\b|Name:\s|(?:[A-Z]\.\s|\([a-z]\)\s|[a-z]\)\s))/;
+  const isStandaloneHeading = /^(?:[A-Z][A-Z\s'’.-]{3,}|\d+\.\s+[A-Z][A-Za-z ’'-]{1,60}|Schedule\s+[A-Z]\b.*|Background|Signatures|For\s+Chowk\b.*|Reporter|Witness\s+\d+\b|Name:.*)$/;
+
+  lines.forEach((line) => {
+    const text = line.trim();
+    if (!text) {
+      flushParagraph();
+      if (formatted.length && formatted[formatted.length - 1] !== "") formatted.push("");
+      return;
+    }
+    if (isStandaloneHeading.test(text)) {
+      flushParagraph();
+      formatted.push(text);
+      return;
+    }
+    if (startsStructuredLine.test(text)) flushParagraph();
+    paragraph.push(text);
+  });
+  flushParagraph();
+  return formatted.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function reporterCityLabel(rto) {
   if (!rto) return "—";
   const city = rto.city_name || rto.rto_code || "Reporting area";
@@ -2026,7 +2058,11 @@ function renderReporterJobAgreement(application) {
       "The publisher's legal identity is awaiting administrator verification. Those details are marked as pending; if you accept now, you will need to review and accept the updated copy again after verification."
     ));
   }
-  panel.append(element("pre", "staff-agreement-copy", agreement.resolved_content));
+  panel.append(element(
+    "pre",
+    "staff-agreement-copy",
+    formatReporterAgreementForDisplay(agreement.resolved_content)
+  ));
   if (agreement.accepted) {
     panel.append(element("span", "reporter-status-pill active", `Accepted · v${agreement.version}`));
     panel.append(element("p", "reporter-card-copy", `Accepted on ${formatDate(agreement.accepted_at)}.`));

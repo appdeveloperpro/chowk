@@ -226,6 +226,23 @@ test("Reporter agreement copy wraps long content and stays inside a bounded pane
   );
 });
 
+test("Reporter agreement display reflows legacy hard wraps but keeps clause and paragraph breaks", () => {
+  const formatterSource = reporterDashboard.match(
+    /function formatReporterAgreementForDisplay\(content\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(formatterSource, "Reporter agreement display formatter should exist");
+  const formatReporterAgreementForDisplay = new Function(
+    `${formatterSource}; return formatReporterAgreementForDisplay;`
+  )();
+  assert.equal(
+    formatReporterAgreementForDisplay(
+      "REPORTER AGREEMENT\n\nThis sentence was wrapped at a fixed width\nand should flow across the card.\n\n1. Definitions\nA clause also has a fixed wrap\nthat should flow naturally.\n2. Scope"
+    ),
+    "REPORTER AGREEMENT\n\nThis sentence was wrapped at a fixed width and should flow across the card.\n\n1. Definitions\nA clause also has a fixed wrap that should flow naturally.\n2. Scope"
+  );
+  assert.match(reporterDashboard, /formatReporterAgreementForDisplay\(agreement\.resolved_content\)/);
+});
+
 test("people's agreements lists approved reporters waiting on the published job agreement", () => {
   assert.match(server, /reporter_applications\?select=id,user_id,status,created_at&status=in\.\(approved,active\)/);
   assert.match(server, /publishedReporterJobAgreement/);

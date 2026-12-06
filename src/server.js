@@ -1042,9 +1042,13 @@ function apiErrorMessage(payload, fallback) {
 
 function databaseErrorReference(payload) {
   const code = payload?.database_code || payload?.code;
-  return typeof code === "string" && /^[A-Z0-9]{5}$/.test(code)
-    ? ` (error code: ${code})`
+  if (typeof code !== "string" || !/^[A-Z0-9]{5}$/.test(code)) return "";
+  const constraint = payload?.database_constraint;
+  const safeConstraint = typeof constraint === "string"
+      && /^[a-z_][a-z0-9_]{0,62}$/i.test(constraint)
+    ? `, constraint: ${constraint}`
     : "";
+  return ` (error code: ${code}${safeConstraint})`;
 }
 
 function dedupeReporterNotifications(notifications) {

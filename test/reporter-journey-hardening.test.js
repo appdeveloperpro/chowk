@@ -117,8 +117,13 @@ test("Reporter agreement errors surface a safe database error-code reference", (
   assert.equal(databaseErrorReference({ code: "P0002" }), " (error code: P0002)");
   assert.equal(databaseErrorReference({
     code: "P2010",
-    database_code: "42703"
-  }), " (error code: 42703)");
+    database_code: "23505",
+    database_constraint: "staff_role_agreement_acceptances_custom_key"
+  }), " (error code: 23505, constraint: staff_role_agreement_acceptances_custom_key)");
+  assert.equal(databaseErrorReference({
+    database_code: "23505",
+    database_constraint: "invalid constraint; key=private"
+  }), " (error code: 23505)");
   assert.equal(databaseErrorReference({ code: "INVALID" }), "");
   assert.match(server, /accepted\.response\.status >= 409[\s\S]*?databaseErrorReference\(accepted\.payload\)/);
 });

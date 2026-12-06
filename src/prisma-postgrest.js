@@ -55,6 +55,9 @@ function errorResponse(error, status = 400) {
   const code = error.code || error.meta?.code;
   const databaseCode = databaseErrorCode(error);
   const databaseMessage = databaseErrorMessage(error);
+  const uniqueConstraint = databaseCode === "23505"
+    ? databaseMessage.match(/unique constraint ["']([^"']+)["']/i)?.[1]
+    : undefined;
   let message;
   if (error.code?.startsWith("PGRST")) {
     message = error.message;
@@ -89,6 +92,9 @@ function errorResponse(error, status = 400) {
       && typeof databaseCode === "string"
       && /^[A-Z0-9]{5}$/.test(databaseCode)) {
     payload.database_code = databaseCode;
+  }
+  if (status >= 409 && /^[a-z_][a-z0-9_]{0,62}$/i.test(uniqueConstraint || "")) {
+    payload.database_constraint = uniqueConstraint;
   }
   return response(status, payload);
 }

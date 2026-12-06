@@ -170,14 +170,36 @@ test("Prisma adapter exposes the original database code for conflict responses",
     code: "P2010",
     meta: {
       driverAdapterError: {
-        cause: { originalCode: "23505", originalMessage: "duplicate key value violates unique constraint" }
+        cause: {
+          originalCode: "23505",
+          originalMessage: 'duplicate key value violates unique constraint "staff_role_agreement_acceptances_custom_key"'
+        }
       }
     }
   }, 409);
   const payload = await response.json();
 
   assert.equal(payload.database_code, "23505");
+  assert.equal(payload.database_constraint, "staff_role_agreement_acceptances_custom_key");
   assert.equal(payload.message, "A conflicting record prevents this operation.");
+});
+
+test("Prisma adapter never exposes database key values in conflict diagnostics", async () => {
+  const response = errorResponse({
+    code: "P2010",
+    meta: {
+      driverAdapterError: {
+        cause: {
+          originalCode: "23505",
+          originalMessage: 'duplicate key value violates unique constraint "custom_key"; Key (user_id)=(private-value) already exists.'
+        }
+      }
+    }
+  }, 409);
+  const payload = await response.json();
+
+  assert.equal(payload.database_constraint, "custom_key");
+  assert.equal(JSON.stringify(payload).includes("private-value"), false);
 });
 
 test("Prisma adapter exposes safe PostgreSQL validation messages instead of generic server errors", async () => {

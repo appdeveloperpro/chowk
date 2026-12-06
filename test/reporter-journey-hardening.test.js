@@ -104,6 +104,23 @@ test("reporter dashboard keeps only the newest copy of duplicate update notices"
   assert.deepEqual(dedupeReporterNotifications(notifications), [notifications[0], notifications[2]]);
 });
 
+test("Reporter agreement errors surface a safe database error-code reference", () => {
+  const helperSource = server.match(
+    /function databaseErrorReference\(payload\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(helperSource, "Reporter database error reference helper should exist");
+  const databaseErrorReference = new Function(
+    `${helperSource}; return databaseErrorReference;`
+  )();
+
+  assert.equal(databaseErrorReference({ code: "P0002" }), " (error code: P0002)");
+  assert.equal(databaseErrorReference({
+    code: "P2010",
+    database_code: "42703"
+  }), " (error code: 42703)");
+  assert.equal(databaseErrorReference({ code: "INVALID" }), "");
+});
+
 test("drafts expire after 90 days and have a scheduled cleanup function", () => {
   assert.match(migration, /interval '90 days'/);
   assert.match(migration, /chowk_cleanup_expired_reporter_application_drafts/);

@@ -1040,6 +1040,13 @@ function apiErrorMessage(payload, fallback) {
     payload?.error || fallback;
 }
 
+function databaseErrorReference(payload) {
+  const code = payload?.database_code || payload?.code;
+  return typeof code === "string" && /^[A-Z0-9]{5}$/.test(code)
+    ? ` (error code: ${code})`
+    : "";
+}
+
 function dedupeReporterNotifications(notifications) {
   const seen = new Set();
   return notifications.filter((notification) => {
@@ -9431,11 +9438,8 @@ const server = http.createServer((request, response) => {
               accepted.payload,
               "The Reporter job agreement could not be accepted."
             );
-            const databaseCode = accepted.payload?.database_code;
             const errorReference = accepted.response.status >= 500
-                && typeof databaseCode === "string"
-                && /^[A-Z0-9]{5}$/.test(databaseCode)
-              ? ` (error code: ${databaseCode})`
+              ? databaseErrorReference(accepted.payload)
               : "";
             sendJson(response, accepted.response.status, accepted.response.ok
               ? { success: true }

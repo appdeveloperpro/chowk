@@ -3185,6 +3185,13 @@ function renderRoleAgreements(root, data, roleFilter) {
         ? `Version ${published.version} published ${formatDate(published.published_at)}.`
         : "Activation is blocked for this role until a super admin publishes an agreement."
     ));
+    if (role === "reporter") {
+      card.append(makeElement(
+        "p",
+        "admin-dialog-help",
+        "The Reporter starter uses verified organization details from the legal-identity profile and applicant details from the approved application. Have qualified counsel review the wording before publishing."
+      ));
+    }
 
     const termSection = makeElement("div", "admin-role-agreement-terms");
     termSection.append(makeElement("h3", "", "Optional structured term values"));
@@ -3244,6 +3251,23 @@ function renderRoleAgreements(root, data, roleFilter) {
           versions
         ));
       card.append(createDraft);
+      if (role === "reporter" && agreement.default_template_content) {
+        const createDefaultDraft = makeElement(
+          "button",
+          "admin-secondary-button",
+          "Create draft from updated Reporter template"
+        );
+        createDefaultDraft.type = "button";
+        createDefaultDraft.addEventListener("click", () =>
+          openRoleAgreementDraftDialog(
+            role,
+            null,
+            agreement.terms || {},
+            agreement.default_template_content,
+            versions
+          ));
+        card.append(createDefaultDraft);
+      }
 
       if (published) {
         const deletePublished = makeElement("button", "admin-row-button danger", "Delete published version");
@@ -3589,6 +3613,12 @@ function openRoleAgreementDraftDialog(role, templateSource, terms, defaultTempla
           "admin-dialog-help",
           `Starting from saved ${templateSource.status} version ${templateSource.version}.`
         ));
+      } else if (role === "reporter" && defaultTemplate) {
+        form.append(makeElement(
+          "p",
+          "admin-dialog-help",
+          "This starter is a draft, not legal advice. Verify the organization identity and obtain legal review before publishing."
+        ));
       } else if (!(role === "reporter" && defaultTemplate)) {
         form.append(makeElement(
           "p",
@@ -3618,7 +3648,13 @@ function openRoleAgreementDraftDialog(role, templateSource, terms, defaultTempla
           "{{staff.full_name}}", "{{staff.email}}", "{{staff.phone}}", "{{staff.role}}",
           "{{staff.address}}", "{{staff.address_line1}}", "{{staff.address_line2}}",
           "{{staff.city}}", "{{staff.district}}", "{{staff.state}}",
-          "{{staff.postal_code}}", "{{staff.date_of_birth}}"
+          "{{staff.postal_code}}", "{{staff.date_of_birth}}",
+          ...(role === "reporter" ? [
+            "{{company.legal_name}}", "{{company.trade_name}}", "{{company.entity_type}}",
+            "{{company.registered_address}}", "{{company.registration_number}}",
+            "{{company.official_email}}", "{{company.official_phone}}",
+            "{{company.website_url}}", "{{company.identity_status}}"
+          ] : [])
         ].join(" · ") || "No structured term placeholders are currently available."
       ));
       const availableTerms = Object.keys(terms);
@@ -7094,11 +7130,12 @@ async function openReporterReviewDialog(application, refresh) {
           minLength: 2,
           maxLength: 1000
         });
-        form.append(makeElement(
-          "small",
-          "admin-dialog-help",
-          "Optional when requesting information because each selected field has its own required instruction. A rejection still needs a clear reason."
-        ));
+        const reviewNoteField = reviewNote.closest("label");
+        const reviewNoteHelp = makeElement("small", "admin-dialog-help", "");
+        reviewNoteField.hidden = true;
+        reviewNote.disabled = true;
+        reviewNoteHelp.hidden = true;
+        form.append(reviewNoteHelp);
         const reporterPositionField = makeElement("div", "admin-application-position-field");
         const reporterPositionSelect = appendReporterSelect(
           reporterPositionField,
@@ -7241,17 +7278,27 @@ async function openReporterReviewDialog(application, refresh) {
         const updateRequirements = () => {
           const approval = decision.value === "approve";
           const requestEnabled = decision.value === "needs_information";
+          const rejection = decision.value === "reject";
+          const showReviewNote = requestEnabled || rejection;
+          reviewNoteField.hidden = !showReviewNote;
+          reviewNote.disabled = !showReviewNote;
+          reviewNoteHelp.hidden = !showReviewNote;
           reporterPositionField.hidden = !approval;
           reporterPositionSelect.required = approval;
           approvalAttestation.hidden = !approval;
-          reviewNote.required = decision.value === "reject";
+          reviewNote.required = rejection;
           signature.required = approval;
           if (!approval) signature.checked = false;
           reviewNote.placeholder = requestEnabled
             ? "Optional context for the requested updates"
-            : decision.value === "reject"
+            : rejection
               ? "Explain the reason for rejection"
-              : "Optional applicant-facing note";
+              : "";
+          reviewNoteHelp.textContent = requestEnabled
+            ? "Optional summary; each selected field still needs its own required instruction."
+            : rejection
+              ? "Required: explain the reason for rejecting this application."
+              : "";
           reviewNote.setCustomValidity(
             reviewNote.required && reviewNote.value.trim().length < 2
               ? "Enter at least two non-space characters explaining the rejection."

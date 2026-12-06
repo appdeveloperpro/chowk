@@ -58,7 +58,7 @@ const contentTypes = {
   ".png": "image/png"
 };
 
-function staffAgreementValues(profile, onboarding) {
+function staffAgreementValues(profile, onboarding, organization = {}) {
   const address = [
     onboarding.permanent_address_line1,
     onboarding.permanent_address_line2,
@@ -67,6 +67,11 @@ function staffAgreementValues(profile, onboarding) {
     onboarding.permanent_address_state,
     onboarding.permanent_address_postal_code
   ].map((value) => String(value || "").trim()).filter(Boolean).join(", ");
+  const verifiedOrganization = organization.is_verified === true;
+  const companyValue = (key, fallback) => {
+    const value = String(organization[key] || "").replace(/^ +| +$/g, "");
+    return verifiedOrganization && value ? value : fallback;
+  };
   return {
     "staff.full_name": profile.full_name || "",
     "staff.email": profile.email || "",
@@ -79,12 +84,23 @@ function staffAgreementValues(profile, onboarding) {
     "staff.district": onboarding.permanent_address_district || "",
     "staff.state": onboarding.permanent_address_state || "",
     "staff.postal_code": onboarding.permanent_address_postal_code || "",
-    "staff.date_of_birth": onboarding.date_of_birth || ""
+    "staff.date_of_birth": onboarding.date_of_birth || "",
+    "company.legal_name": companyValue("legal_name", "Publisher legal identity pending verification"),
+    "company.trade_name": companyValue("trade_name", "Chowk News (platform brand)"),
+    "company.entity_type": companyValue("entity_type", "Pending verification"),
+    "company.registered_address": companyValue("registered_address", "Pending verification"),
+    "company.registration_number": companyValue("registration_number", "Pending verification"),
+    "company.official_email": companyValue("official_email", "Not provided"),
+    "company.official_phone": companyValue("official_phone", "Not provided"),
+    "company.website_url": companyValue("website_url", "Not provided"),
+    "company.identity_status": verifiedOrganization
+      ? "Verified organization profile"
+      : "Organization legal details pending admin verification"
   };
 }
 
-function renderStaffAgreement(template, terms, profile, onboarding) {
-  const values = staffAgreementValues(profile, onboarding);
+function renderStaffAgreement(template, terms, profile, onboarding, organization = {}) {
+  const values = staffAgreementValues(profile, onboarding, organization);
   const allowedTokens = new Set(Object.keys(values));
   const rendered = template.replace(/\{\{([^{}]+)\}\}/g, (token, key) => {
     if (key.startsWith("terms.")) {
@@ -4324,6 +4340,12 @@ async function adminRoute(request, response, requestUrl, session) {
       }
 
       const requests = [];
+      requests.push(
+        supabaseRequest(
+          "/rest/v1/reporter_organization_profile?select=legal_name,trade_name,entity_type,registered_address,registration_number,official_email,official_phone,website_url,is_verified&limit=1",
+          { token }
+        ).then((result) => ({ kind: "reporter-organization", result }))
+      );
       if (requestedRole === "all" || requestedRole === "reporter") {
         requests.push(
           supabaseRequest(
@@ -4441,7 +4463,8 @@ async function adminRoute(request, response, requestUrl, session) {
                   ...details,
                   requested_role: "reporter",
                   staff_role_name: "Reporter"
-                }
+                },
+                (dataByKind.get("reporter-organization") || [])[0] || {}
               );
               const renderedSha256 = createHash("sha256")
                 .update(resolvedContent, "utf8")
@@ -4649,7 +4672,8 @@ async function adminRoute(request, response, requestUrl, session) {
               agreement.template_content,
               agreement.terms_snapshot || {},
               profile,
-              onboarding
+              onboarding,
+              (dataByKind.get("reporter-organization") || [])[0] || {}
             );
             const resolvedSha256 = createHash("sha256").update(resolved, "utf8").digest("hex");
             return acceptance.rendered_content === resolved
@@ -4766,6 +4790,16 @@ async function adminRoute(request, response, requestUrl, session) {
         });
         return;
       }
+      const organizationResult = await supabaseRequest(
+        "/rest/v1/reporter_organization_profile?select=legal_name,trade_name,entity_type,registered_address,registration_number,official_email,official_phone,website_url,is_verified&limit=1",
+        { token }
+      );
+      if (!organizationResult.response.ok) {
+        sendJson(response, organizationResult.response.status, {
+          error: apiErrorMessage(organizationResult.payload, "The organization identity for this agreement preview could not be loaded.")
+        });
+        return;
+      }
       try {
         const resolvedContent = renderStaffAgreement(
           draft.template_content,
@@ -4785,7 +4819,8 @@ async function adminRoute(request, response, requestUrl, session) {
             permanent_address_state: "Sample State",
             permanent_address_postal_code: "000000",
             date_of_birth: "1990-01-01"
-          }
+          },
+          organizationResult.payload?.[0] || {}
         );
         sendJson(response, 200, { success: true, data: { resolved_content: resolvedContent } });
       } catch (error) {
@@ -7207,13 +7242,25 @@ async function staffOnboardingRoute(request, response, requestUrl, session) {
       let resolvedAgreement = null;
       if (publishedAgreement
           && ["submitted", "approved_pending_agreement", "active"].includes(onboarding.status)) {
-        const profileResult = await supabaseRequest(
-          `/rest/v1/profiles?select=full_name,email,phone&id=eq.${encodeURIComponent(identity.id)}&limit=1`,
-          { token }
-        );
+        const [profileResult, organizationResult] = await Promise.all([
+          supabaseRequest(
+            `/rest/v1/profiles?select=full_name,email,phone&id=eq.${encodeURIComponent(identity.id)}&limit=1`,
+            { token }
+          ),
+          supabaseRequest(
+            "/rest/v1/reporter_organization_profile?select=legal_name,trade_name,entity_type,registered_address,registration_number,official_email,official_phone,website_url,is_verified&limit=1",
+            { token }
+          )
+        ]);
         if (!profileResult.response.ok || !profileResult.payload?.[0]) {
           sendJson(response, profileResult.response.status || 404, {
             error: apiErrorMessage(profileResult.payload, "Your staff profile details could not be loaded for the agreement.")
+          });
+          return;
+        }
+        if (!organizationResult.response.ok) {
+          sendJson(response, organizationResult.response.status, {
+            error: apiErrorMessage(organizationResult.payload, "The organization identity for your staff agreement could not be loaded.")
           });
           return;
         }
@@ -7222,7 +7269,8 @@ async function staffOnboardingRoute(request, response, requestUrl, session) {
             publishedAgreement.template_content,
             publishedAgreement.terms_snapshot || {},
             profileResult.payload[0],
-            onboarding
+            onboarding,
+            organizationResult.payload?.[0] || {}
           );
           const renderedSha256 = createHash("sha256").update(resolvedContent, "utf8").digest("hex");
           accepted = Boolean(
@@ -9134,7 +9182,7 @@ const server = http.createServer((request, response) => {
               sendJson(response, 403, { error: "Only an approved reporter can review the staff agreement." });
               return;
             }
-            const [agreementResult, profileResult, reporterDetailsResult, acceptanceResult, assignmentResult] = await Promise.all([
+            const [agreementResult, profileResult, reporterDetailsResult, acceptanceResult, assignmentResult, organizationResult] = await Promise.all([
               supabaseRequest("/rest/v1/staff_role_agreement_versions?select=id,role,version,template_content,terms_snapshot,sha256,published_at&role=eq.reporter&status=eq.published&order=published_at.desc&limit=1", { token: session.token }),
               supabaseRequest(`/rest/v1/profiles?select=full_name,email,phone&id=eq.${encodeURIComponent(session.identity.id)}&limit=1`, { token: session.token }),
               supabaseRequest(
@@ -9142,9 +9190,10 @@ const server = http.createServer((request, response) => {
                 { token: session.token }
               ),
               supabaseRequest(`/rest/v1/staff_role_agreement_acceptances?select=id,agreement_version_id,agreement_version,agreement_sha256,rendered_content,rendered_sha256,accepted_at&user_id=eq.${encodeURIComponent(session.identity.id)}&role=eq.reporter&order=accepted_at.desc&limit=1`, { token: session.token }),
-              supabaseRequest(`/rest/v1/reporter_job_agreement_assignments?select=id,agreement_version_id,status,assigned_at,notified_at&user_id=eq.${encodeURIComponent(session.identity.id)}&order=assigned_at.desc&limit=100`, { token: session.token })
+              supabaseRequest(`/rest/v1/reporter_job_agreement_assignments?select=id,agreement_version_id,status,assigned_at,notified_at&user_id=eq.${encodeURIComponent(session.identity.id)}&order=assigned_at.desc&limit=100`, { token: session.token }),
+              supabaseRequest("/rest/v1/reporter_organization_profile?select=legal_name,trade_name,entity_type,registered_address,registration_number,official_email,official_phone,website_url,is_verified&limit=1", { token: session.token })
             ]);
-            for (const result of [agreementResult, profileResult, reporterDetailsResult, acceptanceResult, assignmentResult]) {
+            for (const result of [agreementResult, profileResult, reporterDetailsResult, acceptanceResult, assignmentResult, organizationResult]) {
               if (!result.response.ok) {
                 sendJson(response, result.response.status, {
                   error: apiErrorMessage(result.payload, "The Reporter job agreement could not be loaded.")
@@ -9187,7 +9236,8 @@ const server = http.createServer((request, response) => {
                   ...reporterDetails,
                   requested_role: "reporter",
                   staff_role_name: "Reporter"
-                }
+                },
+                organizationResult.payload?.[0] || {}
               );
               const renderedSha256 = createHash("sha256").update(resolvedContent, "utf8").digest("hex");
               const acceptance = (acceptanceResult.payload || []).find((item) =>
@@ -9206,6 +9256,7 @@ const server = http.createServer((request, response) => {
                     published_at: agreement.published_at,
                     resolved_content: resolvedContent,
                     rendered_sha256: renderedSha256,
+                    organization_identity_verified: organizationResult.payload?.[0]?.is_verified === true,
                     accepted: Boolean(acceptance),
                     acceptance_id: acceptance?.id || null,
                     assignment_id: assignment.id,

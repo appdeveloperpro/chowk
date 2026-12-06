@@ -359,11 +359,32 @@
 
 .reporter-onboarding-step {
   display: grid;
+  min-width: 0;
   gap: 12px;
   padding: 16px;
   border: 1px solid #e7eaf0;
   border-radius: 9px;
   background: #fcfcfd;
+}
+
+.reporter-onboarding-step .staff-agreement-copy {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  max-height: min(65vh, 680px);
+  overflow: auto;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid #e8ebf0;
+  border-radius: 9px;
+  background: #fbfcfe;
+  color: #354158;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .reporter-onboarding-step h3 {

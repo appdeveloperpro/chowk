@@ -9,10 +9,12 @@ const adminDashboard = read("public/admin-dashboard.js");
 const server = read("src/server.js");
 const migration = read("supabase/migrations/0114_reporter_job_agreement_personalization.sql");
 const reporterJobAgreementTemplate = read("src/reporter-job-agreement-template.txt");
+const organizationMigration = read("supabase/migrations/0121_reporter_agreement_organization_details.sql");
 const workflowTestingMigration = read("supabase/migrations/0116_reporter_agreement_workflow_testing.sql");
 const agreementManagementMigration = read("supabase/migrations/0117_superadmin_manage_published_staff_agreements.sql");
 const reporterWorkflowMigration = read("supabase/migrations/0118_reporter_agreement_delivery_and_access.sql");
 const reporterDashboard = read("public/reporter.js");
+const reporterCss = read("public/reporter.css");
 const adminCss = read("public/admin.css");
 
 test("reporter experience displays numeric values without rendering object objects", () => {
@@ -39,22 +41,27 @@ test("reporter job agreement drafts reuse saved wording when no version is publi
   assert.match(server, /default_template_content: role === "reporter"\s*\?\s*reporterJobAgreementDefaultTemplate/);
   assert.match(adminDashboard, /agreement\.default_template_content \|\| ""/);
   assert.match(adminDashboard, /content\.value = templateSource\?\.template_content \|\| defaultTemplate/);
+  assert.match(adminDashboard, /Create draft from updated Reporter template/);
   assert.doesNotMatch(adminDashboard, /Loaded the complete wording from the supplied Reporter Engagement Agreement PDF as a draft/);
 });
 
-test("Reporter job agreement starter preserves the PDF wording for workflow testing", () => {
-  assert.match(reporterJobAgreementTemplate, /Reporter Engagement Agreement/);
-  assert.match(reporterJobAgreementTemplate, /20\.7 This Agreement shall be stamped/);
-  assert.match(reporterJobAgreementTemplate, /Schedule C – Reporter’s declaration/);
+test("Reporter job agreement starter uses personalized identity and complete default wording", () => {
+  assert.match(reporterJobAgreementTemplate, /REPORTER ENGAGEMENT AGREEMENT/);
+  assert.match(reporterJobAgreementTemplate, /{{company\.legal_name}}/);
+  assert.match(reporterJobAgreementTemplate, /{{company\.registered_address}}/);
+  assert.match(reporterJobAgreementTemplate, /{{company\.identity_status}}/);
   assert.match(reporterJobAgreementTemplate, /\{\{staff\.full_name\}\}/);
   assert.match(reporterJobAgreementTemplate, /\{\{staff\.email\}\}/);
   assert.match(reporterJobAgreementTemplate, /\{\{staff\.phone\}\}/);
   assert.match(reporterJobAgreementTemplate, /\{\{staff\.address\}\}/);
-  assert.match(reporterJobAgreementTemplate, /\[ID type\].*\[last 4 digits\]/);
+  assert.match(reporterJobAgreementTemplate, /\{\{staff\.date_of_birth\}\}/);
+  assert.doesNotMatch(reporterJobAgreementTemplate, /\[[^\]]+\]/);
   assert.doesNotMatch(reporterJobAgreementTemplate, /\{\{terms\./);
-  assert.match(reporterJobAgreementTemplate, /Schedule B – Verification checklist \(every report\)\n1\./);
   assert.match(workflowTestingMigration, /chowk_render_staff_role_agreement/);
-  assert.doesNotMatch(workflowTestingMigration, /Complete all bracketed Reporter agreement fields/);
+  assert.match(organizationMigration, /language plpgsql\s+stable/);
+  assert.match(organizationMigration, /public\.reporter_organization_profile/);
+  assert.match(organizationMigration, /company\.identity_status/);
+  assert.match(organizationMigration, /Publisher legal identity pending verification/);
 });
 
 test("Reporter agreement version labels normalize spaces to hyphens", () => {
@@ -143,10 +150,10 @@ test("published agreement changes use new versions and preserve accepted wording
 
 test("Reporter job agreement starter renders reporter identity fields dynamically", () => {
   const rendererSource = server.match(
-    /function staffAgreementValues\(profile, onboarding\) \{[\s\S]*?\n\}\n\nfunction renderStaffAgreement\(template, terms, profile, onboarding\) \{[\s\S]*?\n\}/
+    /function staffAgreementValues\(profile, onboarding, organization = \{\}\) \{[\s\S]*?\n\}\n\nfunction renderStaffAgreement\(template, terms, profile, onboarding, organization = \{\}\) \{[\s\S]*?\n\}/
   )?.[0];
   assert.ok(rendererSource, "staff agreement renderer should exist");
-  const renderStaffAgreement = new Function(`${rendererSource}; return renderStaffAgreement;`)();
+  const renderStaffAgreement = new Function("Object", `${rendererSource}; return renderStaffAgreement;`)(Object);
   const termKeys = [...new Set(
     [...reporterJobAgreementTemplate.matchAll(/\{\{terms\.([a-z][a-z0-9_]{0,49})\}\}/g)]
       .map((match) => match[1])
@@ -165,15 +172,58 @@ test("Reporter job agreement starter renders reporter identity fields dynamicall
       permanent_address_city: "Sample City",
       permanent_address_district: "Sample District",
       permanent_address_state: "Sample State",
-      permanent_address_postal_code: "000000"
+      permanent_address_postal_code: "000000",
+      date_of_birth: "1990-01-01"
+    },
+    {
+      is_verified: true,
+      legal_name: "Example Media Private Limited",
+      trade_name: "Example Media",
+      entity_type: "Private limited company",
+      registered_address: "10 News Road, Sample City",
+      registration_number: "U12345UP2024PTC000001",
+      official_email: "legal@example.invalid",
+      official_phone: "+911234567890",
+      website_url: "https://example.invalid"
     }
   );
   assert.match(resolved, /Sample Reporter/);
   assert.match(resolved, /reporter@example\.invalid/);
   assert.match(resolved, /\+15555550123/);
   assert.match(resolved, /42 Test Street, Sample City, Sample District, Sample State, 000000/);
-  assert.doesNotMatch(resolved, /\{\{(?:staff|terms)\./);
-  assert.match(resolved, /\[ID type\]/);
+  assert.match(resolved, /Example Media Private Limited/);
+  assert.match(resolved, /10 News Road, Sample City/);
+  assert.match(resolved, /1990-01-01/);
+  assert.match(resolved, /Verified organization profile/);
+  assert.doesNotMatch(resolved, /\{\{(?:staff|company|terms)\./);
+  assert.doesNotMatch(resolved, /\[[^\]]+\]/);
+});
+
+test("Reporter agreement explicitly marks unverified organization identity", () => {
+  const rendererSource = server.match(
+    /function staffAgreementValues\(profile, onboarding, organization = \{\}\) \{[\s\S]*?\n\}\n\nfunction renderStaffAgreement\(template, terms, profile, onboarding, organization = \{\}\) \{[\s\S]*?\n\}/
+  )?.[0];
+  const renderStaffAgreement = new Function("Object", `${rendererSource}; return renderStaffAgreement;`)(Object);
+  const resolved = renderStaffAgreement(
+    "{{company.legal_name}} · {{company.trade_name}} · {{company.identity_status}}",
+    {},
+    {},
+    {},
+    { is_verified: false, legal_name: "DEMO ONLY - Replace this" }
+  );
+  assert.equal(
+    resolved,
+    "Publisher legal identity pending verification · Chowk News (platform brand) · Organization legal details pending admin verification"
+  );
+  assert.match(server, /organization_identity_verified: organizationResult\.payload\?\.\[0\]\?\.is_verified === true/);
+  assert.match(reporterDashboard, /publisher's legal identity is awaiting administrator verification/i);
+});
+
+test("Reporter agreement copy wraps long content and stays inside a bounded panel", () => {
+  assert.match(
+    reporterCss,
+    /\.reporter-onboarding-step \.staff-agreement-copy \{[\s\S]*?max-width: 100%;[\s\S]*?max-height: min\(65vh, 680px\);[\s\S]*?overflow: auto;[\s\S]*?white-space: pre-wrap;[\s\S]*?overflow-wrap: anywhere;/
+  );
 });
 
 test("people's agreements lists approved reporters waiting on the published job agreement", () => {

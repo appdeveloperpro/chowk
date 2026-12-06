@@ -2019,6 +2019,13 @@ function renderReporterJobAgreement(application) {
     "reporter-card-copy",
     "This is an in-app acknowledgment recorded with your account, not a certified electronic signature."
   ));
+  if (agreement.organization_identity_verified !== true) {
+    panel.append(element(
+      "p",
+      "reporter-review-note",
+      "The publisher's legal identity is awaiting administrator verification. Those details are marked as pending; if you accept now, you will need to review and accept the updated copy again after verification."
+    ));
+  }
   panel.append(element("pre", "staff-agreement-copy", agreement.resolved_content));
   if (agreement.accepted) {
     panel.append(element("span", "reporter-status-pill active", `Accepted · v${agreement.version}`));

@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
-const migration = read("../supabase/migrations/0119_reporter_credential_integrity.sql");
+const migration = read("../supabase/migrations/0120_reporter_credential_integrity.sql");
 const server = read("../src/server.js");
 const reporter = read("../public/reporter.js");
 const admin = read("../public/admin-dashboard.js");

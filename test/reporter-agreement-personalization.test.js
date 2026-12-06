@@ -7,11 +7,11 @@ const test = require("node:test");
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 const adminDashboard = read("public/admin-dashboard.js");
 const server = read("src/server.js");
-const migration = read("supabase/migrations/0113_reporter_job_agreement_personalization.sql");
+const migration = read("supabase/migrations/0114_reporter_job_agreement_personalization.sql");
 const reporterJobAgreementTemplate = read("src/reporter-job-agreement-template.txt");
-const workflowTestingMigration = read("supabase/migrations/0115_reporter_agreement_workflow_testing.sql");
-const agreementManagementMigration = read("supabase/migrations/0116_superadmin_manage_published_staff_agreements.sql");
-const reporterWorkflowMigration = read("supabase/migrations/0117_reporter_agreement_delivery_and_access.sql");
+const workflowTestingMigration = read("supabase/migrations/0116_reporter_agreement_workflow_testing.sql");
+const agreementManagementMigration = read("supabase/migrations/0117_superadmin_manage_published_staff_agreements.sql");
+const reporterWorkflowMigration = read("supabase/migrations/0118_reporter_agreement_delivery_and_access.sql");
 const reporterDashboard = read("public/reporter.js");
 const adminCss = read("public/admin.css");
 

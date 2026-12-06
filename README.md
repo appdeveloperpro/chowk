@@ -850,15 +850,18 @@ queued cleanup for files from expired drafts. The scheduled file-cleanup
 worker also requires server-only `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY`; without them, draft records still expire but
 uploaded files remain queued until the credentials are configured.
-Apply `0118_reporter_mobile_otp_verification.sql` after `0117` and before
+Migration version `0113` is already used by the CMS conflict-protection
+migration; the reporter agreement and OTP migrations therefore use unique
+versions `0114` through `0120`.
+Apply `0119_reporter_mobile_otp_verification.sql` after `0118` and before
 deploying the reporter OTP workflow. Enable phone authentication and configure
 a production SMS provider under **Authentication → Providers → Phone** in
 Supabase. Reporter mobile verification uses Supabase's confirmed phone record
 for the same Indian mobile number submitted on the approved application;
 legacy administrator confirmations do not satisfy the OTP gate. Reporter
 access still requires the current accepted job agreement and an acknowledged,
-valid authority letter. Apply `0119_reporter_credential_integrity.sql` after
-`0118` before deploying the matching application code. It enforces agreement-
+valid authority letter. Apply `0120_reporter_credential_integrity.sql` after
+`0119` before deploying the matching application code. It enforces agreement-
 first OTP requests with a persistent 60-second resend cooldown, records the
 OTP confirmation time for admin review, requires a verified organization
 identity and reporter photo/scope before credential issuance, and makes public

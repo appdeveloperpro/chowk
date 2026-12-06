@@ -13,3 +13,12 @@ test("public article RLS helper remains executable for anonymous reads", () => {
     /grant execute on function public\.chowk_org_can_access_article\(text, uuid, uuid, text, bigint\)\s+to anon;/i
   );
 });
+
+test("Supabase migration version prefixes are unique", () => {
+  const migrationDirectory = path.join(__dirname, "..", "supabase", "migrations");
+  const versions = fs.readdirSync(migrationDirectory)
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name))
+    .map((name) => name.slice(0, 4));
+  const duplicates = versions.filter((version, index) => versions.indexOf(version) !== index);
+  assert.deepEqual(duplicates, [], "Supabase CLI requires every migration version to be unique");
+});

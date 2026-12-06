@@ -48,7 +48,7 @@ const onboardingIntegrityMigration = fs.readFileSync(
   "utf8"
 );
 const mobileOtpMigration = fs.readFileSync(
-  path.join(__dirname, "../supabase/migrations/0118_reporter_mobile_otp_verification.sql"),
+  path.join(__dirname, "../supabase/migrations/0119_reporter_mobile_otp_verification.sql"),
   "utf8"
 );
 const reporterRoleUnificationMigration = fs.readFileSync(

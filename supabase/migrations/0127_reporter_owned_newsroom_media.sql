@@ -6,7 +6,7 @@ create policy "Reporters read own uploaded newsroom assets"
 on public.newsroom_assets for select to authenticated
 using (
   created_by = (select auth.uid())
-  and (select public.chow_has_any_role(array['reporter']))
+  and (select public.chowk_has_any_role(array['reporter']))
 );
 
 drop policy if exists "Reporters add own newsroom assets"
@@ -16,7 +16,7 @@ on public.newsroom_assets for insert to authenticated
 with check (
   created_by = (select auth.uid())
   and (storage.foldername(storage_path))[1] = (select auth.uid())::text
-  and (select public.chow_has_any_role(array['reporter']))
+  and (select public.chowk_has_any_role(array['reporter']))
 );
 
 create or replace function public.chow_workspace_create_article_with_asset_thumbnail(
@@ -56,7 +56,7 @@ begin
       and (
         public.chow_org_user_has_capability('newsroom.media.manage')
         or (
-          public.chow_has_any_role(array['reporter'])
+          public.chowk_has_any_role(array['reporter'])
           and asset.created_by = (select auth.uid())
         )
       )

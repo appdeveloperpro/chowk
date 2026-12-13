@@ -97,6 +97,11 @@ test("credential administration includes active reporters and effective status",
   assert.match(reporter, /credential\.effective_status/);
 });
 
+test("credential issue errors include a safe database reference", () => {
+  assert.match(server, /const issuanceError = apiErrorMessage\(result\.payload, "Staff credential could not be issued\."\)/);
+  assert.match(server, /result\.response\.status >= 409[\s\S]*?databaseErrorReference\(result\.payload\)/);
+});
+
 test("credential reissue and audit lifecycle are visible to admins", () => {
   assert.match(admin, /Reissuing this/);
   assert.match(admin, /openCredentialDetailsDialog/);

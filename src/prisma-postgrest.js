@@ -62,6 +62,9 @@ function errorResponse(error, status = 400) {
   if (error.code?.startsWith("PGRST")) {
     message = error.message;
   } else if (databaseCode === "23514"
+      && /must verify the reporter contact number before credentials can be issued/i.test(databaseMessage)) {
+    message = "Reporter credential issuance is still OTP-gated in the database. Apply migration 0128_reporter_otp_optional_for_credentials.sql, then retry.";
+  } else if (databaseCode === "23514"
       && /Agreement contains an unknown placeholder:\s*\{\{company\./.test(databaseMessage)) {
     message = "The database agreement renderer is missing organization personalization. Apply migration 0121_reporter_agreement_organization_details.sql, then reload and try again.";
   } else if (databaseCode === "23514" && /The reviewed agreement copy changed/.test(databaseMessage)) {
@@ -708,6 +711,10 @@ function statusForError(error) {
   if (error.status) return error.status;
   const code = databaseErrorCode(error);
   const databaseMessage = databaseErrorMessage(error);
+  if (code === "23514"
+      && /must verify the reporter contact number before credentials can be issued/i.test(databaseMessage)) {
+    return 400;
+  }
   if (code === "23514"
       && safeValidationMessages.some((safeMessage) => databaseMessage.includes(safeMessage))) return 400;
   if (code === "PGRST202") return 404;

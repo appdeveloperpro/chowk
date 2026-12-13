@@ -61,6 +61,8 @@ test("Reporter-owned media can be uploaded and reused without media-management p
   assert.match(workspace, /!canManageWorkspaceMedia && !canUploadWorkspaceMedia/);
   assert.match(reporterMediaMigration, /Reporters read own uploaded newsroom assets/);
   assert.match(reporterMediaMigration, /Reporters add own newsroom assets/);
+  assert.doesNotMatch(reporterMediaMigration, /public\.chow_has_any_role/);
+  assert.match(reporterMediaMigration, /public\.chowk_has_any_role/);
   assert.match(reporterMediaMigration, /asset\.created_by = \(select auth\.uid\(\)\)/);
   assert.match(workspace, /if \(canManageWorkspaceMedia\) \{/);
 });

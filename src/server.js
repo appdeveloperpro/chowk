@@ -3545,9 +3545,13 @@ async function adminRoute(request, response, requestUrl, session) {
           signer_address: body.return_address || ""
         }
       });
+      const issuanceError = apiErrorMessage(result.payload, "Staff credential could not be issued.");
+      const errorReference = result.response.status >= 409
+        ? databaseErrorReference(result.payload)
+        : "";
       sendJson(response, result.response.status, result.response.ok
         ? { success: true, data: result.payload }
-        : { error: apiErrorMessage(result.payload, "Staff credential could not be issued.") });
+        : { error: `${issuanceError}${errorReference}` });
       return;
     }
 

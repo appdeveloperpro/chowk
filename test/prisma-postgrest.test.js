@@ -261,6 +261,26 @@ test("agreement acceptance conflicts identify missing organization rendering mig
   );
 });
 
+test("legacy Reporter OTP credential gate points to the migration that removes it", async () => {
+  const error = {
+    code: "P2010",
+    meta: {
+      driverAdapterError: {
+        cause: {
+          originalCode: "23514",
+          originalMessage: "ERROR: An administrator must verify the reporter contact number before credentials can be issued"
+        }
+      }
+    }
+  };
+  assert.equal(statusForError(error), 400);
+  const result = await errorResponse(error, statusForError(error)).json();
+  assert.equal(
+    result.message,
+    "Reporter credential issuance is still OTP-gated in the database. Apply migration 0128_reporter_otp_optional_for_credentials.sql, then retry."
+  );
+});
+
 test("Reporter workflow tables and credential snapshot fields are exposed to PostgREST", () => {
   const assignments = modelsByTable.get("reporter_job_agreement_assignments");
   const credentials = modelsByTable.get("staff_credentials");

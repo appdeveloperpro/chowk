@@ -16,7 +16,7 @@
     <div class="development-notice" role="note" aria-label="Development phase notice">
       <div class="notice-inner">
         <span class="notice-dot" aria-hidden="true"></span>
-        <p>This website is under development phase all the news available on the website and information on this website should not be considered as real news. All the material and news are present for development phase</p>
+        <p>Development environment — newsroom stories may be sample content. Do not rely on this workspace for official or emergency updates.</p>
       </div>
     </div>
     <div class="workspace-shell">
@@ -27,7 +27,7 @@
         </a>
         <span class="workspace-nav-label">WORKSPACE</span>
         <nav class="workspace-nav">
-          <a class="workspace-nav-link active" href="#overview"><span class="workspace-nav-icon">◫</span>Overview</a>
+          <a class="workspace-nav-link active" href="#overview" aria-current="page"><span class="workspace-nav-icon">◫</span>Overview</a>
           <a class="workspace-nav-link" href="#stories"><span class="workspace-nav-icon">▤</span>Story queue</a>
           <button id="workspace-assets-nav" class="workspace-nav-link" type="button" hidden><span class="workspace-nav-icon">▧</span>Asset Library</button>
           <a id="workspace-territory-nav" class="workspace-nav-link" href="#workspace-territory" hidden><span class="workspace-nav-icon">⌖</span>Territory reporters</a>
@@ -38,12 +38,14 @@
             <span class="workspace-online-dot"></span>
             <span><strong>Newsroom workspace</strong><small>Editorial workflow</small></span>
           </div>
-          <a href="/" class="workspace-public-link">← Back to CHOWK NEWS</a>
+          <a id="workspace-reporter-hub" href="/reporter/dashboard" class="workspace-public-link" hidden>← Reporter dashboard</a>
+          <a href="/" class="workspace-public-link">← Public website</a>
         </div>
       </aside>
       <main class="workspace-main">
         <header class="workspace-topbar">
           <div class="workspace-breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="workspace-role">Newsroom</strong></div>
+          <a id="workspace-reporter-hub-mobile" class="workspace-reporter-hub-mobile" href="/reporter/dashboard" hidden>← Reporter dashboard</a>
           <div class="workspace-user">
             <span id="workspace-avatar" class="workspace-avatar">C</span>
             <span class="workspace-user-copy"><strong id="workspace-name">Newsroom staff</strong><small>Newsroom account</small></span>
@@ -59,7 +61,8 @@
             </div>
             <div class="workspace-hero-actions">
               <button id="workspace-refresh" type="button" class="workspace-button secondary"><span aria-hidden="true">↻</span> Refresh</button>
-              <button id="workspace-create" type="button" class="workspace-button" hidden>＋ New story</button>
+              <button id="workspace-create" type="button" class="workspace-button" aria-describedby="workspace-create-help" hidden>＋ New story</button>
+              <p id="workspace-create-help" class="workspace-create-help" role="status" hidden></p>
             </div>
           </section>
           <div id="workspace-message" class="workspace-message" role="status" hidden></div>
@@ -95,15 +98,21 @@
                 <span id="workspace-story-count" class="workspace-story-count" aria-live="polite"></span>
               </div>
               <div class="workspace-queue-tools">
-                <label class="workspace-search"><span aria-hidden="true">⌕</span><input id="workspace-search" type="search" placeholder="Search stories…" aria-label="Search stories"></label>
+                <label class="workspace-search"><span aria-hidden="true">⌕</span><input id="workspace-search" type="search" maxlength="100" placeholder="Search titles, summaries, and story text…" aria-label="Search story titles, summaries, and content"></label>
                 <label class="workspace-filter-label" for="workspace-status-filter">Status</label>
                 <select id="workspace-status-filter" class="workspace-status-filter" aria-label="Filter stories by status">
                   <option value="">All statuses</option>
                 </select>
               </div>
-              <div id="workspace-queue" class="workspace-queue">
+              <div id="workspace-queue" class="workspace-queue" aria-live="polite">
                 <p class="workspace-loading">Loading your newsroom workspace…</p>
               </div>
+              <nav id="workspace-pagination" class="workspace-pagination" aria-label="Story pages" hidden>
+                <button id="workspace-page-previous" class="workspace-button secondary" type="button">Previous</button>
+                <span id="workspace-page-label" aria-live="polite"></span>
+                <button id="workspace-page-next" class="workspace-button secondary" type="button">Next</button>
+                <button id="workspace-return-to-queue" class="workspace-button secondary" type="button" hidden>Return to story queue</button>
+              </nav>
             </section>
             <aside id="updates" class="workspace-support-column">
               <section id="workspace-notifications" class="workspace-panel workspace-notifications" hidden>
@@ -124,7 +133,7 @@
         </div>
       </main>
     </div>
-    <dialog id="story-dialog" class="workspace-dialog">
+    <dialog id="story-dialog" class="workspace-dialog" aria-labelledby="story-dialog-title" aria-describedby="story-dialog-help">
       <form id="story-form" method="dialog">
         <span class="workspace-eyebrow">STORY EDITOR</span>
         <h2 id="story-dialog-title">New story draft</h2>
@@ -138,6 +147,7 @@
         <label class="workspace-field"><span>Content type</span><select name="content_type" required><option value="">Choose a type</option></select></label>
         <p id="content-type-guidance" class="workspace-field-help" aria-live="polite"></p>
         <label class="workspace-field"><span>Primary topic category</span><select name="category_id"><option value="">Choose a topic before submitting</option></select></label>
+        <p id="category-required-help" class="workspace-field-help" role="status" hidden>A primary topic is required before this story can be submitted. Choose an active topic and save the draft.</p>
         <label class="workspace-field"><span>Priority</span><select name="news_priority"><option value="routine">Routine</option><option value="breaking">Request Breaking approval</option></select></label>
         <label class="workspace-field" id="breaking-request-note-field"><span>Why should this be treated as Breaking? (minimum 10 characters)</span><textarea name="breaking_review_note" maxlength="1000" rows="2"></textarea></label>
         <label class="workspace-field" id="reporting-sources-field"><span>Sources (private to newsroom; do not enter confidential source identities)</span><textarea name="reporting_sources" maxlength="5000" rows="3"></textarea></label>
@@ -178,7 +188,35 @@
         <p id="story-form-error" class="workspace-form-error" role="alert" hidden></p>
         <div class="workspace-dialog-actions">
           <button id="story-cancel" class="workspace-button secondary" type="button">Cancel</button>
-          <button class="workspace-button" type="submit">Save draft</button>
+          <button id="story-save" class="workspace-button" type="submit">Save draft</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="workflow-dialog" class="workspace-dialog" aria-labelledby="workflow-dialog-title" aria-describedby="workflow-dialog-description">
+      <form id="workflow-form">
+        <span class="workspace-eyebrow">NEWSROOM WORKFLOW</span>
+        <h2 id="workflow-dialog-title">Confirm action</h2>
+        <p id="workflow-dialog-description"></p>
+        <label id="workflow-choice-field" class="workspace-field" hidden>
+          <span id="workflow-choice-label">Decision</span>
+          <select id="workflow-choice"></select>
+        </label>
+        <label id="workflow-note-field" class="workspace-field" hidden>
+          <span id="workflow-note-label">Reason</span>
+          <textarea id="workflow-note" rows="4" maxlength="1000"></textarea>
+        </label>
+        <label id="workflow-date-field" class="workspace-field" hidden>
+          <span id="workflow-date-label">Date and time</span>
+          <input id="workflow-date" type="datetime-local">
+        </label>
+        <label id="workflow-confirm-field" class="workspace-workflow-confirm" hidden>
+          <input id="workflow-confirm" type="checkbox">
+          <span id="workflow-confirm-label"></span>
+        </label>
+        <p id="workflow-dialog-error" class="workspace-form-error" role="alert" hidden></p>
+        <div class="workspace-dialog-actions">
+          <button id="workflow-cancel" class="workspace-button secondary" type="button">Cancel</button>
+          <button id="workflow-submit" class="workspace-button" type="submit">Continue</button>
         </div>
       </form>
     </dialog>
@@ -188,7 +226,7 @@
           <div><span class="workspace-eyebrow">NEWSROOM MEDIA</span><h2 id="asset-library-title">Asset Library</h2></div>
           <button id="asset-library-close" class="workspace-button secondary" type="button">Close</button>
         </div>
-        <p class="asset-library-description">Search reusable newsroom images, videos, and audio. Edit source and licensing details or archive assets that should no longer be reused.</p>
+        <p id="asset-library-description" class="asset-library-description">Search reusable newsroom images, videos, and audio. Edit source and licensing details or archive assets that should no longer be reused.</p>
         <div class="asset-library-tools">
           <label class="workspace-field"><span>Search assets</span><input id="asset-library-search" type="search" maxlength="80" placeholder="Search title, description, credit, or license"></label>
           <label class="workspace-field"><span>Media type</span><select id="asset-library-type"><option value="">All media</option><option value="image">Images</option><option value="video">Videos</option><option value="thumbnail">Video thumbnails</option><option value="audio">Audio</option></select></label>
@@ -197,6 +235,11 @@
         </div>
         <p id="asset-library-status" class="asset-library-status" role="status"></p>
         <div id="asset-library-grid" class="asset-library-grid"></div>
+        <nav id="asset-library-pagination" class="asset-library-pagination" aria-label="Asset pages" hidden>
+          <button id="asset-page-previous" class="workspace-button secondary" type="button">Previous</button>
+          <span id="asset-page-label" aria-live="polite"></span>
+          <button id="asset-page-next" class="workspace-button secondary" type="button">Next</button>
+        </nav>
       </section>
     </dialog>
   </body>

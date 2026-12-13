@@ -22,12 +22,17 @@
     <div data-site-shell-header></div>
     <main class="reporter-main">
       <section class="reporter-intro">
-        <span class="reporter-eyebrow">NEWSROOM · APPLICATION</span>
-        <h1>Apply to join the Chowk newsroom</h1>
-        <p>Share your details, preferred reporting area and required documents for review. Your account remains a subscriber until your application and onboarding are approved. Identity and bank documents are visible only to authorized reviewers. Draft details expire 90 days after your last save; files from abandoned drafts are queued for cleanup.</p>
+        <span id="reporter-intro-eyebrow" class="reporter-eyebrow">NEWSROOM · APPLICATION</span>
+        <h1 id="reporter-intro-heading">Apply to join the Chowk newsroom</h1>
+        <p id="reporter-intro-copy">Share your details, preferred reporting area and required documents for review. Your account remains a subscriber until your application and onboarding are approved. Identity and bank documents are visible only to authorized reviewers. Draft details expire 90 days after your last save; files from abandoned drafts are queued for cleanup.</p>
       </section>
-      <div id="reporter-message" class="reporter-message" role="alert" hidden></div>
-      <section id="reporter-session" class="reporter-card reporter-loading">Checking your account…</section>
+      <div id="reporter-message" class="reporter-message" role="status" aria-live="polite" hidden></div>
+      <section id="reporter-session" class="reporter-card reporter-loading reporter-skeleton" aria-busy="true">
+        <span class="reporter-skeleton-line wide"></span>
+        <span class="reporter-skeleton-line"></span>
+        <span class="reporter-skeleton-line short"></span>
+        <p>Checking your account…</p>
+      </section>
       <section id="reporter-application" class="reporter-card" hidden></section>
       <section id="reporter-status" class="reporter-card" hidden></section>
       <section id="reporter-credentials" class="reporter-card" hidden></section>

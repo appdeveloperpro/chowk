@@ -718,6 +718,17 @@ still referenced the old schema. If submission reports that
 through 0106; do not recreate the old table. Earlier migration files retain
 legacy names only to build and upgrade databases from their original schema.
 
+Migration `0126_reporter_saas_dashboard.sql` adds the Reporter Hub's profile,
+pitch, calendar, availability, leave, expense, payout, training, support, and
+safety data. Apply it after the earlier migrations and before deploying the
+matching application code. Its dashboard RPCs require an active Reporter
+assignment; do not grant direct table access as a substitute.
+
+Migration `0127_reporter_owned_newsroom_media.sql` lets Reporters register and
+reuse only media they uploaded themselves. Media-management permissions remain
+required to browse or modify the shared newsroom library. Apply it after the
+earlier migrations and before deploying the matching workspace code.
+
 ## Automated database migrations
 
 The `Supabase migrations` workflow previews pending changes when manually

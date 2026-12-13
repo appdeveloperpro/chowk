@@ -66,6 +66,20 @@ test("reporter desk distinguishes sign-in failures and styles its centered actio
   assert.match(reporterCss, /\.reporter-button \{[\s\S]*text-decoration: none/);
 });
 
+test("Reporter Desk includes state-aware, accessible and mobile-safe UX", () => {
+  assert.match(reporterUi, /openReporterConfirmation/);
+  assert.match(reporterUi, /startReporterOtpCooldown/);
+  assert.match(reporterUi, /setReporterIntro/);
+  assert.match(reporterUi, /beforeunload/);
+  assert.match(reporterUi, /Refresh document links/);
+  assert.match(reporterUi, /aria-current/);
+  assert.match(reporterUi, /next=%2Freporter/);
+  assert.match(reporterCss, /reporter-confirm-dialog/);
+  assert.match(reporterCss, /reporter-skeleton-line/);
+  assert.match(reporterCss, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(reporterCss, /grid-template-columns: 1fr/);
+});
+
 test("uploaded draft files are account-validated and cleared securely", () => {
   assert.match(server, /function reporterApplicationDraftError/);
   assert.match(server, /applications\/\$\{userId\}\/\$\{document\.document_type\}/);

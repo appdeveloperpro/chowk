@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f6fb">
+    <title>Reporter dashboard | CHOWK NEWS</title>
+    <link rel="stylesheet" href="/workspace.css">
+    <link rel="stylesheet" href="/reporter-dashboard.css">
+    <script src="/reporter-dashboard.js" defer></script>
+  </head>
+  <body class="reporter-dashboard-body">
+    <div class="reporter-dashboard-shell">
+      <aside class="reporter-dashboard-sidebar" aria-label="Reporter navigation">
+        <a class="reporter-dashboard-brand" href="/reporter/dashboard">
+          <span class="reporter-dashboard-brand-mark">C</span>
+          <span>CHOWK<small>REPORTER HUB</small></span>
+        </a>
+        <nav class="reporter-dashboard-nav">
+          <button class="reporter-dashboard-nav-item active" type="button" data-page="overview"><span>◫</span>Overview</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="stories"><span>▤</span>My stories</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="assignments"><span>⌖</span>Assignments</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="pitches"><span>＋</span>Pitches</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="calendar"><span>□</span>Calendar</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="analytics"><span>▥</span>Analytics</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="documents"><span>▧</span>Documents</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="finance"><span>₹</span>Expenses & payouts</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="training"><span>◎</span>Training</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="support"><span>?</span>Support</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="safety"><span>!</span>Safety</button>
+          <button class="reporter-dashboard-nav-item" type="button" data-page="profile"><span>○</span>Profile</button>
+        </nav>
+        <div class="reporter-dashboard-sidebar-footer">
+          <a href="/reporter">Reporter account</a>
+          <a href="/">Public website</a>
+        </div>
+      </aside>
+
+      <main class="reporter-dashboard-main">
+        <header class="reporter-dashboard-topbar">
+          <button id="reporter-dashboard-menu" class="reporter-dashboard-menu" type="button" aria-label="Open navigation">☰</button>
+          <div>
+            <span class="reporter-dashboard-breadcrumb">Newsroom / <strong id="reporter-dashboard-page-label">Overview</strong></span>
+          </div>
+          <div class="reporter-dashboard-user">
+            <button id="reporter-dashboard-notifications" class="reporter-dashboard-icon-button" type="button" aria-label="Notifications">○</button>
+            <span id="reporter-dashboard-avatar" class="reporter-dashboard-avatar">R</span>
+            <div><strong id="reporter-dashboard-name">Reporter</strong><small id="reporter-dashboard-code">Reporter</small></div>
+          </div>
+        </header>
+
+        <div class="reporter-dashboard-content">
+          <div id="reporter-dashboard-message" class="reporter-dashboard-message" role="status" aria-live="polite" hidden></div>
+          <section id="reporter-dashboard-page" class="reporter-dashboard-page" aria-live="polite">
+            <div class="reporter-dashboard-loading">Loading your Reporter dashboard…</div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

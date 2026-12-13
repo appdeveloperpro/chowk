@@ -15,12 +15,18 @@ function formatDate(value) {
     : new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(date);
 }
 
-function displayError(message) {
+function displayError(message, recoverable = false) {
   resultPanel.replaceChildren(
     element("span", "reporter-status-pill revoked", "Not verified"),
     element("h2", "", "Credential could not be verified"),
     element("p", "reporter-card-copy", message)
   );
+  if (recoverable) {
+    const retry = element("button", "reporter-button", "Try again");
+    retry.type = "button";
+    retry.addEventListener("click", loadCredential);
+    resultPanel.append(retry);
+  }
 }
 
 async function loadCredential() {
@@ -35,7 +41,18 @@ async function loadCredential() {
       cache: "no-store"
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || "Verification service is unavailable.");
+    if (response.status === 404) {
+      displayError(result.error || "No matching Chowk credential was found.");
+      return;
+    }
+    if (response.status === 400) {
+      displayError(result.error || "This verification link is invalid or incomplete.");
+      return;
+    }
+    if (!response.ok) {
+      displayError(result.error || "The credential verification service is temporarily unavailable.", true);
+      return;
+    }
     const credential = result.data;
     const status = element(
       "span",
@@ -53,7 +70,9 @@ async function loadCredential() {
             ? "Credential has expired"
             : credential.status === "revoked"
               ? "Credential has been revoked"
-              : "Credential record found";
+              : credential.status === "inactive"
+                ? "Credential is currently inactive"
+                : "Credential record found";
     [
       ["Credential type", credential.credential_type.replaceAll("_", " ")],
       ["Reference", credential.reference_code],
@@ -81,7 +100,10 @@ async function loadCredential() {
       element("p", "reporter-card-copy", "This lookup shows the current status recorded by Chowk's verification system. Contact Chowk through an independently verified channel if you need additional confirmation.")
     );
   } catch (error) {
-    displayError(error instanceof Error ? error.message : "Verification service is unavailable.");
+    displayError(
+      error instanceof Error ? error.message : "The credential verification service is temporarily unavailable.",
+      true
+    );
   }
 }
 

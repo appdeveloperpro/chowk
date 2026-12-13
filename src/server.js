@@ -390,22 +390,27 @@ async function credentialCardDetails(credential, token) {
   }
 
   if (photoPath) {
-    const imageUrl = credential.role_snapshot === "reporter"
-      ? await signedReporterApplicationDocumentUrl(photoPath, token)
-      : await signedStaffProfilePhotoUrl(photoPath, userId, token);
-    const imageResponse = await fetch(imageUrl, {
-      signal: AbortSignal.timeout(apiTimeoutMs),
-      cache: "no-store"
-    });
-    const contentType = imageResponse.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-    if (!imageResponse.ok || !["image/jpeg", "image/png"].includes(contentType)) {
-      throw new Error("The ID card photo could not be downloaded as a JPEG or PNG image.");
+    try {
+      const imageUrl = credential.role_snapshot === "reporter"
+        ? await signedReporterApplicationDocumentUrl(photoPath, token)
+        : await signedStaffProfilePhotoUrl(photoPath, userId, token);
+      const imageResponse = await fetch(imageUrl, {
+        signal: AbortSignal.timeout(apiTimeoutMs),
+        cache: "no-store"
+      });
+      const contentType = imageResponse.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+      if (!imageResponse.ok || !["image/jpeg", "image/png"].includes(contentType)) {
+        throw new Error("The ID card photo could not be downloaded as a JPEG or PNG image.");
+      }
+      const image = Buffer.from(await imageResponse.arrayBuffer());
+      if (image.length > 5 * 1024 * 1024) {
+        throw new Error("The ID card photo is larger than the allowed 5 MB.");
+      }
+      fields.photo = `data:${contentType};base64,${image.toString("base64")}`;
+    } catch (error) {
+      console.error("ID card photo fallback used:", error instanceof Error ? error.message : "Photo unavailable");
+      fields.photo = "";
     }
-    const image = Buffer.from(await imageResponse.arrayBuffer());
-    if (image.length > 5 * 1024 * 1024) {
-      throw new Error("The ID card photo is larger than the allowed 5 MB.");
-    }
-    fields.photo = `data:${contentType};base64,${image.toString("base64")}`;
   }
 
   return fields;
@@ -710,6 +715,7 @@ async function credentialPrintPage(credential, request, token) {
 async function renderVerifiedCredentialPrintPage(credential, request, token) {
   const verification = await supabaseRequest("/rest/v1/rpc/chowk_verify_staff_credential", {
     method: "POST",
+    token,
     body: { verification_code: credential.verification_token }
   });
   if (!verification.response.ok) {
@@ -726,6 +732,27 @@ async function renderVerifiedCredentialPrintPage(credential, request, token) {
     status: verification.payload.status,
     scope: verification.payload.scope || credential.scope || credential.scope_snapshot
   }, request, token);
+}
+
+async function credentialEffectiveStatuses(credentials, token) {
+  if (!Array.isArray(credentials) || !credentials.length) return [];
+  const verified = await Promise.all(credentials.map(async (credential) => {
+    if (!credential?.verification_token) return credential;
+    try {
+      const result = await supabaseRequest("/rest/v1/rpc/chowk_verify_staff_credential", {
+        method: "POST",
+        token,
+        body: { verification_code: credential.verification_token }
+      });
+      if (result.response.ok && result.payload?.status) {
+        return { ...credential, effective_status: result.payload.status };
+      }
+    } catch (error) {
+      console.error("Effective credential status could not be resolved:", error instanceof Error ? error.message : "Status unavailable");
+    }
+    return { ...credential, effective_status: credential.status };
+  }));
+  return verified;
 }
 
 function supabaseConfig() {
@@ -3305,11 +3332,11 @@ async function adminRoute(request, response, requestUrl, session) {
     if (pathname === "/api/admin/reporter-credentials" && request.method === "GET") {
       const [credentials, profiles, applications, organizationProfile, agreementResult, cleanupQueue] = await Promise.all([
         supabaseRequestAll(
-          "/rest/v1/staff_credentials?select=id,user_id,subject_user_id_snapshot,credential_type,reference_code,verification_token,status,name_snapshot,role_snapshot,reporter_code_snapshot,scope_snapshot,issued_by_name_snapshot,issued_by_role_snapshot,issued_at,valid_from,valid_until,acknowledged_at,authorized_signer_name,authorized_signer_designation,return_address,service_agreement_version_snapshot,avatar_url_snapshot,member_since_snapshot&order=issued_at.desc,id.desc",
+          "/rest/v1/staff_credentials?select=id,user_id,subject_user_id_snapshot,credential_type,reference_code,verification_token,status,name_snapshot,role_snapshot,reporter_code_snapshot,scope_snapshot,issued_by_name_snapshot,issued_by_role_snapshot,issued_at,valid_from,valid_until,acknowledged_name,acknowledged_at,revoked_by,revoked_at,revoked_reason,authorized_signer_name,authorized_signer_designation,return_address,service_agreement_version_snapshot,avatar_url_snapshot,member_since_snapshot&order=issued_at.desc,id.desc",
           { token }
         ),
         supabaseRequestAll(
-          "/rest/v1/profiles?select=id,email,full_name,phone,role,created_at&role=in.(moderator,editor,subscriber)&order=full_name.asc,id.asc",
+          "/rest/v1/profiles?select=id,email,full_name,phone,role,created_at&role=in.(moderator,editor,reporter,subscriber)&order=full_name.asc,id.asc",
           { token }
         ),
         supabaseRequestAll(
@@ -3337,6 +3364,7 @@ async function adminRoute(request, response, requestUrl, session) {
         });
         return;
       }
+      credentials.payload = await credentialEffectiveStatuses(credentials.payload || [], token);
       const currentAgreement = agreementResult.payload?.[0];
       const reporterApplications = new Map();
       for (const application of applications.payload) {
@@ -7634,13 +7662,13 @@ async function workspaceRoute(request, response, requestUrl, session) {
         : pathname === "/api/workspace/reporters/territory" && request.method === "GET"
           ? ["reporters.applications.review"] : [];
     const hasOrganizationAdminRole = ["admin", "super_admin"].includes(role);
-    if (requiredPermissions.length && !hasOrganizationAdminRole
+    const hasNativeNewsroomRole = ["reporter", "moderator", "editor", "publisher", "admin", "super_admin"].includes(role);
+    if (requiredPermissions.length && !hasOrganizationAdminRole && !hasNativeNewsroomRole
         && !(await Promise.all(requiredPermissions.map((permission) =>
           userHasOrganizationCapability(token, permission)))).some(Boolean)) {
       sendJson(response, 403, { error: "Your organization access role does not grant this action." });
       return;
     }
-    const hasNativeNewsroomRole = ["reporter", "moderator", "editor", "publisher", "admin", "super_admin"].includes(role);
     if (!hasNativeNewsroomRole && !requiredModule
         && !await hasOrganizationAdminAccess(token)) {
       sendJson(response, 403, { error: "A newsroom role is required to access this workspace." });
@@ -7827,6 +7855,10 @@ async function workspaceRoute(request, response, requestUrl, session) {
     if (requestUrl.pathname === "/api/workspace/assets" && request.method === "GET") {
       const requestedType = requestUrl.searchParams.get("type") || "";
       const requestedStatus = requestUrl.searchParams.get("status") || "active";
+      const limitInput = requestUrl.searchParams.get("limit");
+      const offsetInput = requestUrl.searchParams.get("offset");
+      const pageLimit = limitInput === null ? 50 : Number(limitInput);
+      const pageOffset = offsetInput === null ? 0 : Number(offsetInput);
       if (!["", "image", "video", "audio", "thumbnail"].includes(requestedType)) {
         sendJson(response, 400, { error: "Choose a valid Asset Library media type." });
         return;
@@ -7835,11 +7867,17 @@ async function workspaceRoute(request, response, requestUrl, session) {
         sendJson(response, 400, { error: "Choose active or archived assets." });
         return;
       }
+      if (!Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 100
+          || !Number.isSafeInteger(pageOffset) || pageOffset < 0 || pageOffset > 1000000) {
+        sendJson(response, 400, { error: "Choose a valid Asset Library page and page size." });
+        return;
+      }
       const query = new URLSearchParams({
         select: "id,storage_path,asset_type,title,alt_text,description,tags,credit_line,license_name,mime_type,file_size,image_width,image_height,source_video_asset_id,status,created_at",
         status: `eq.${requestedStatus}`,
         order: "created_at.desc",
-        limit: "100"
+        limit: String(pageLimit),
+        offset: String(pageOffset)
       });
       if (requestedType === "image") query.set("asset_type", "in.(image,video_thumbnail)");
       else if (requestedType === "thumbnail") query.set("asset_type", "eq.video_thumbnail");
@@ -7855,18 +7893,33 @@ async function workspaceRoute(request, response, requestUrl, session) {
         if (/^[\p{L}\p{N}_-]+$/u.test(search)) conditions.push(`tags.cs.{${search}}`);
         query.set("or", `(${conditions.join(",")})`);
       }
-      const result = await supabaseRequest(`/rest/v1/newsroom_assets?${query}`, { token });
+      const result = await supabaseRequest(`/rest/v1/newsroom_assets?${query}`, {
+        token,
+        prefer: "count=exact"
+      });
       if (!result.response.ok) {
         sendJson(response, result.response.status, {
           error: apiErrorMessage(result.payload, "The Asset Library could not be loaded.")
         });
         return;
       }
+      const totalRange = result.response.headers.get("content-range")?.split("/").at(-1);
+      const totalAssets = totalRange && totalRange !== "*" ? Number(totalRange) : null;
+      if (!Number.isSafeInteger(totalAssets)) {
+        sendJson(response, 503, { error: "The Asset Library count could not be verified. Refresh to try again." });
+        return;
+      }
       const assets = await Promise.all((result.payload || []).map(async (asset) => ({
         ...asset,
         preview_url: await signedMediaUrl(asset.storage_path, token)
       })));
-      sendJson(response, 200, { success: true, data: assets });
+      sendJson(response, 200, {
+        success: true,
+        data: assets,
+        total_assets: totalAssets,
+        page_limit: pageLimit,
+        page_offset: pageOffset
+      });
       return;
     }
 
@@ -7961,11 +8014,25 @@ async function workspaceRoute(request, response, requestUrl, session) {
     }
 
     if (requestUrl.pathname === "/api/workspace/articles" && request.method === "GET") {
+      const limitInput = requestUrl.searchParams.get("limit");
+      const offsetInput = requestUrl.searchParams.get("offset");
+      const pageLimit = limitInput === null ? 50 : Number(limitInput);
+      const pageOffset = offsetInput === null ? 0 : Number(offsetInput);
+      const storyIdInput = requestUrl.searchParams.get("story_id");
+      const storyId = storyIdInput === null ? null : Number(storyIdInput);
+      if (!Number.isSafeInteger(pageLimit) || pageLimit < 1 || pageLimit > 100
+          || !Number.isSafeInteger(pageOffset) || pageOffset < 0 || pageOffset > 1000000
+          || (storyIdInput !== null && (!Number.isSafeInteger(storyId) || storyId < 1))) {
+        sendJson(response, 400, { error: "Choose a valid story page and page size." });
+        return;
+      }
       const query = new URLSearchParams({
-        select: "id,title,slug,excerpt,content,content_type,news_priority,reporting_sources,reporting_evidence,contact_status,contact_notes,author_disclosure,breaking_review_status,breaking_review_note,breaking_reviewed_at,breaking_expires_at,category_id,image_url,video_url,audio_url,thumbnail_url,thumbnail_asset_id,thumbnail_alt_text,thumbnail_credit_line,thumbnail_license_name,opinion_contributor_id,opinion_column_name,conflict_of_interest_disclosure,fact_sources,ai_use_disclosure,opinion_review_status,opinion_reviewer_id,reporting_location_id,author_id,status,workflow_status,submitted_at,workflow_updated_at,review_note,published_at,created_at,updated_at,category:categories(name),author:profiles!articles_author_id_fkey(full_name,email),reporting_location:locations!articles_reporting_location_id_fkey(name,location_type)",
+        select: "id,title,slug,excerpt,content_type,news_priority,reporting_sources,reporting_evidence,contact_status,contact_notes,author_disclosure,breaking_review_status,breaking_review_note,breaking_reviewed_at,breaking_expires_at,category_id,image_url,video_url,audio_url,thumbnail_url,thumbnail_asset_id,thumbnail_alt_text,thumbnail_credit_line,thumbnail_license_name,opinion_contributor_id,opinion_column_name,conflict_of_interest_disclosure,fact_sources,ai_use_disclosure,opinion_review_status,opinion_reviewer_id,reporting_location_id,author_id,status,workflow_status,submitted_at,workflow_updated_at,review_note,published_at,created_at,updated_at,category:categories(name),author:profiles!articles_author_id_fkey(full_name,email),reporting_location:locations!articles_reporting_location_id_fkey(name,location_type)",
         order: "workflow_updated_at.desc,created_at.desc",
-        limit: "200"
+        limit: String(storyId === null ? pageLimit : 1),
+        offset: String(storyId === null ? pageOffset : 0)
       });
+      if (storyId !== null) query.set("id", `eq.${storyId}`);
       if (role === "reporter") query.set("author_id", `eq.${identity.id}`);
       if (role === "moderator") {
         query.set("workflow_status", "in.(submitted,moderator_review)");
@@ -7974,8 +8041,59 @@ async function workspaceRoute(request, response, requestUrl, session) {
       if (role === "editor" || role === "publisher") {
         query.set("or", `(author_id.eq.${identity.id},workflow_status.in.(editor_review,scheduled,published,archived))`);
       }
+      const searchTerm = (storyId === null ? requestUrl.searchParams.get("q") : "")
+        .slice(0, 200)
+        .normalize("NFKC")
+        .replace(/[^\p{L}\p{N}\s-]/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 100);
+      if (searchTerm) {
+        const searchOr = `(title.ilike.*${searchTerm}*,excerpt.ilike.*${searchTerm}*,content.ilike.*${searchTerm}*)`;
+        const roleScopeOr = query.get("or");
+        if (roleScopeOr) {
+          query.delete("or");
+          query.set("and", `(or${roleScopeOr},or${searchOr})`);
+        } else {
+          query.set("or", searchOr);
+        }
+      }
+      const statusFilter = storyId === null ? requestUrl.searchParams.get("status") || "" : "";
+      const validWorkflowStatuses = [
+        "draft", "submitted", "moderator_review", "editor_review", "changes_requested",
+        "rejected", "withdrawn", "scheduled", "published", "archived"
+      ];
+      const allowedStatuses = role === "moderator"
+        ? ["submitted", "moderator_review"]
+        : validWorkflowStatuses;
+      if (statusFilter && !allowedStatuses.includes(statusFilter)) {
+        sendJson(response, 400, { error: "Choose a valid story status filter." });
+        return;
+      }
+      if (statusFilter) query.set("workflow_status", `eq.${statusFilter}`);
+      const reporterMetricFilters = role === "reporter"
+        ? [
+          ["draft", "eq.draft"],
+          ["in_review", "in.(submitted,moderator_review,editor_review)"],
+          ["changes_requested", "eq.changes_requested"],
+          ["published", "eq.published"]
+        ]
+        : [];
+      const reporterMetricRequests = reporterMetricFilters.map(([key, status]) => {
+        const metricQuery = new URLSearchParams({
+          select: "id",
+          author_id: `eq.${identity.id}`,
+          workflow_status: status,
+          limit: "1"
+        });
+        return [key, supabaseRequest(`/rest/v1/articles?${metricQuery}`, {
+          token,
+          prefer: "count=exact"
+        })];
+      });
+      const reporterMetricsPromise = Promise.allSettled(reporterMetricRequests.map(([, result]) => result));
       const [articles, categories, locations, articleTypes, permissions, contributors, assignments] = await Promise.all([
-        supabaseRequest(`/rest/v1/articles?${query}`, { token }),
+        supabaseRequest(`/rest/v1/articles?${query}`, { token, prefer: "count=exact" }),
         supabaseRequest("/rest/v1/categories?select=id,name&is_active=eq.true&order=name.asc", { token }),
         supabaseRequest("/rest/v1/rpc/chowk_workspace_locations", { method: "POST", token }),
         supabaseRequest("/rest/v1/article_types?select=key,name,description,minimum_word_count,requires_reporting_checklist,requires_author_disclosure,editorial_only,is_active&order=name.asc", { token }),
@@ -7991,8 +8109,42 @@ async function workspaceRoute(request, response, requestUrl, session) {
           return;
         }
       }
+      const totalRange = articles.response.headers.get("content-range")?.split("/").at(-1);
+      const totalArticles = totalRange && totalRange !== "*" ? Number(totalRange) : null;
+      if (!Number.isSafeInteger(totalArticles)) {
+        sendJson(response, 503, { error: "The story count could not be verified. Refresh to try again." });
+        return;
+      }
+      const reporterMetricResults = await reporterMetricsPromise;
+      const workflowCounts = Object.fromEntries(reporterMetricResults.map((settlement, index) => {
+        if (settlement.status === "rejected") {
+          console.error("Reporter workspace metric query failed:", settlement.reason);
+          return [reporterMetricFilters[index][0], null];
+        }
+        const { response: metricResponse, payload: metricPayload } = settlement.value;
+        if (!metricResponse.ok) {
+          console.error(
+            "Reporter workspace metric query failed:",
+            apiErrorMessage(metricPayload, "Reporter metric query failed.")
+          );
+          return [reporterMetricFilters[index][0], null];
+        }
+        const rangeTotal = metricResponse.headers.get("content-range")?.split("/").at(-1);
+        const total = rangeTotal && rangeTotal !== "*" ? Number(rangeTotal) : null;
+        if (!Number.isSafeInteger(total)) {
+          console.error("Reporter workspace metric query returned no verifiable count.");
+        }
+        return [reporterMetricFilters[index][0], Number.isSafeInteger(total) ? total : null];
+      }));
       sendJson(response, 200, { success: true, data: {
         articles: await signArticlesMedia(articles.payload || [], token),
+        total_articles: totalArticles,
+        page_limit: storyId === null ? pageLimit : 1,
+        page_offset: storyId === null ? pageOffset : 0,
+        search_term: searchTerm,
+        status_filter: statusFilter,
+        focused_article: storyId !== null,
+        workflow_counts: workflowCounts,
         categories: categories.payload || [],
         locations: locations.payload || [],
         articleTypes: (articleTypes.payload || []).filter((type) => {
@@ -8024,6 +8176,8 @@ async function workspaceRoute(request, response, requestUrl, session) {
           )),
         contentAssignments: assignments.payload || [],
         canManageMedia: hasOrganizationAdminRole
+          || (permissions.payload || []).includes("newsroom.media.manage"),
+        canUploadMedia: role === "reporter" || hasOrganizationAdminRole
           || (permissions.payload || []).includes("newsroom.media.manage")
       } });
       return;
@@ -8107,6 +8261,22 @@ async function workspaceRoute(request, response, requestUrl, session) {
     }
 
     const articleMatch = requestUrl.pathname.match(/^\/api\/workspace\/articles\/(\d+)$/);
+    if (articleMatch && request.method === "GET") {
+      const articleId = Number(articleMatch[1]);
+      const result = await supabaseRequest(
+        `/rest/v1/articles?select=id,title,slug,excerpt,content,content_type,news_priority,reporting_sources,reporting_evidence,contact_status,contact_notes,author_disclosure,breaking_review_status,breaking_review_note,breaking_reviewed_at,breaking_expires_at,category_id,image_url,video_url,audio_url,thumbnail_url,thumbnail_asset_id,thumbnail_alt_text,thumbnail_credit_line,thumbnail_license_name,opinion_contributor_id,opinion_column_name,conflict_of_interest_disclosure,fact_sources,ai_use_disclosure,opinion_review_status,opinion_reviewer_id,reporting_location_id,author_id,status,workflow_status,submitted_at,workflow_updated_at,review_note,published_at,created_at,updated_at&id=eq.${articleId}&limit=1`,
+        { token }
+      );
+      if (!result.response.ok || !result.payload?.[0]) {
+        sendJson(response, result.response.ok ? 404 : result.response.status, {
+          error: apiErrorMessage(result.payload, "Story details could not be loaded.")
+        });
+        return;
+      }
+      const [article] = await signArticlesMedia(result.payload, token);
+      sendJson(response, 200, { success: true, data: article });
+      return;
+    }
     if (articleMatch && request.method === "PATCH") {
       const body = await readJsonBody(request);
       const headlineError = validateHeadline(body.title);
@@ -8284,10 +8454,201 @@ const server = http.createServer((request, response) => {
     return;
   }
 
-  if (requestUrl.pathname === "/api/reader/profile"
+  const isReporterDashboardApi = /^\/api\/reporter\/dashboard(?:\/|$)/.test(requestUrl.pathname);
+  if (isReporterDashboardApi
+      || requestUrl.pathname === "/api/reader/profile"
       || /^\/api\/articles\/\d+\/(feedback|like|comments|reports)$/.test(requestUrl.pathname)) {
     void (async () => {
       try {
+        const session = isReporterDashboardApi
+          ? await getSession(request, response, userCookie)
+          : null;
+        if (isReporterDashboardApi) {
+          if (!session) {
+            sendJson(response, 401, { error: "Sign in to access your Reporter dashboard." });
+            return;
+          }
+          if (request.method !== "GET" && !isSameOrigin(request)) {
+            sendJson(response, 403, { error: "Cross-origin request rejected." });
+            return;
+          }
+          if (!await userHasActiveReporterAccess(session.token, session.identity.id)) {
+            sendJson(response, 403, { error: "Active Reporter access is required." });
+            return;
+          }
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard" && request.method === "GET") {
+          const [dashboard, status, notifications] = await Promise.all([
+            supabaseRequest("/rest/v1/rpc/chowk_reporter_dashboard_summary", {
+              method: "POST",
+              token: session.token,
+              body: {}
+            }),
+            supabaseRequest("/rest/v1/rpc/chowk_reporter_status", {
+              method: "POST",
+              token: session.token
+            }),
+            supabaseRequest(
+              `/rest/v1/user_notifications?select=id,title,message,action,is_read,created_at&user_id=eq.${encodeURIComponent(session.identity.id)}&order=created_at.desc,id.desc&limit=50`,
+              { token: session.token }
+            )
+          ]);
+          for (const result of [dashboard, status, notifications]) {
+            if (!result.response.ok) {
+              sendJson(response, result.response.status, {
+                error: apiErrorMessage(result.payload, "Reporter dashboard could not be loaded.")
+              });
+              return;
+            }
+          }
+          sendJson(response, 200, {
+            success: true,
+            data: {
+              ...(dashboard.payload || {}),
+              reporter_status: status.payload || {},
+              notifications: dedupeReporterNotifications(notifications.payload || []).slice(0, 20)
+            }
+          });
+          return;
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard/profile" && request.method === "POST") {
+          const body = await readJsonBody(request, 32 * 1024);
+          const result = await supabaseRequest(
+            "/rest/v1/rpc/chowk_reporter_save_profile_preferences",
+            {
+              method: "POST",
+              token: session.token,
+              body: {
+                target_preferred_language: body.preferred_language || "",
+                target_availability_note: body.availability_note || "",
+                target_notification_email: body.notification_email !== false,
+                target_notification_sms: body.notification_sms !== false,
+                target_notification_in_app: body.notification_in_app !== false,
+                target_public_profile_enabled: body.public_profile_enabled === true,
+                target_public_profile_slug: body.public_profile_slug || "",
+                target_public_bio: body.public_bio || "",
+                target_safety_opt_in: body.emergency_safety_opt_in === true
+              }
+            }
+          );
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true } : { error: apiErrorMessage(result.payload, "Profile preferences could not be saved.") });
+          return;
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard/pitches" && request.method === "POST") {
+          const body = await readJsonBody(request, 32 * 1024);
+          const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_create_pitch", {
+            method: "POST",
+            token: session.token,
+            body: {
+              target_title: body.title || "",
+              target_summary: body.summary || "",
+              target_location: body.location_id ? Number(body.location_id) : null
+            }
+          });
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true, data: { id: result.payload } }
+            : { error: apiErrorMessage(result.payload, "Pitch could not be submitted.") });
+          return;
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard/availability" && request.method === "POST") {
+          const body = await readJsonBody(request, 16 * 1024);
+          const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_save_availability", {
+            method: "POST",
+            token: session.token,
+            body: { target_from: body.available_from, target_until: body.available_until, target_note: body.note || "" }
+          });
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true } : { error: apiErrorMessage(result.payload, "Availability could not be saved.") });
+          return;
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard/calendar" && request.method === "POST") {
+          const body = await readJsonBody(request, 16 * 1024);
+          const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_create_calendar_event", {
+            method: "POST",
+            token: session.token,
+            body: {
+              target_title: body.title || "",
+              target_description: body.description || "",
+              target_type: body.event_type || "event",
+              target_starts_at: body.starts_at,
+              target_ends_at: body.ends_at || null,
+              target_location: body.location_id ? Number(body.location_id) : null
+            }
+          });
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true } : { error: apiErrorMessage(result.payload, "Calendar event could not be created.") });
+          return;
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard/leave" && request.method === "POST") {
+          const body = await readJsonBody(request, 16 * 1024);
+          const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_create_leave", {
+            method: "POST",
+            token: session.token,
+            body: { target_from: body.leave_from, target_until: body.leave_until, target_reason: body.reason || "" }
+          });
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true } : { error: apiErrorMessage(result.payload, "Leave request could not be submitted.") });
+          return;
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard/expenses" && request.method === "POST") {
+          const body = await readJsonBody(request, 16 * 1024);
+          const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_create_expense", {
+            method: "POST",
+            token: session.token,
+            body: {
+              target_date: body.expense_date,
+              target_category: body.category || "",
+              target_amount: Number(body.amount),
+              target_description: body.description || "",
+              target_currency: body.currency || "INR"
+            }
+          });
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true } : { error: apiErrorMessage(result.payload, "Expense could not be submitted.") });
+          return;
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard/support" && request.method === "POST") {
+          const body = await readJsonBody(request, 32 * 1024);
+          const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_create_support_ticket", {
+            method: "POST",
+            token: session.token,
+            body: { target_category: body.category || "General", target_subject: body.subject || "", target_description: body.description || "" }
+          });
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true } : { error: apiErrorMessage(result.payload, "Support ticket could not be created.") });
+          return;
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard/training" && request.method === "POST") {
+          const body = await readJsonBody(request, 16 * 1024);
+          if (typeof body.training_id !== "string") {
+            sendJson(response, 400, { error: "Choose a valid training item." });
+            return;
+          }
+          const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_complete_training", {
+            method: "POST",
+            token: session.token,
+            body: { target_training: body.training_id }
+          });
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true } : { error: apiErrorMessage(result.payload, "Training could not be completed.") });
+          return;
+        }
+        if (requestUrl.pathname === "/api/reporter/dashboard/safety" && request.method === "POST") {
+          const body = await readJsonBody(request, 16 * 1024);
+          const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_safety_checkin", {
+            method: "POST",
+            token: session.token,
+            body: { target_status: body.status || "", target_note: body.note || "", target_location: body.location || "" }
+          });
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true } : { error: apiErrorMessage(result.payload, "Safety check-in could not be recorded.") });
+          return;
+        }
+        if (isReporterDashboardApi) {
+          sendJson(response, 404, { error: "Reporter dashboard route not found." });
+          return;
+        }
         const readerSession = request.method === "GET"
             && /^\/api\/articles\/\d+\/feedback$/.test(requestUrl.pathname)
           ? await getSession(request, response, userCookie)
@@ -8296,6 +8657,11 @@ const server = http.createServer((request, response) => {
       } catch (error) {
         if (error.statusCode) {
           sendJson(response, error.statusCode, { error: error.message });
+          return;
+        }
+        if (isReporterDashboardApi) {
+          console.error("Reporter dashboard request failed:", error.message);
+          sendJson(response, 503, { error: "Reporter dashboard service is temporarily unavailable." });
           return;
         }
         console.error("Article interaction request failed:", error.message);
@@ -8567,6 +8933,12 @@ const server = http.createServer((request, response) => {
     return;
   }
 
+  if (requestUrl.pathname === "/api/reporter/verify"
+      || /^\/api\/reporter\/verify\/(?![a-f0-9]{64}$)/.test(requestUrl.pathname)) {
+    sendJson(response, 400, { error: "This credential verification token is invalid or incomplete." });
+    return;
+  }
+
   const credentialVerification = requestUrl.pathname.match(/^\/api\/reporter\/verify\/([a-f0-9]{64})$/);
   if (credentialVerification && request.method === "GET") {
     void (async () => {
@@ -8673,9 +9045,23 @@ const server = http.createServer((request, response) => {
               token: session.token,
               body: { phone }
             });
-            sendJson(response, sent.response.status, sent.response.ok
-              ? { success: true, message: "A verification code was sent to your application mobile number." }
-              : { error: apiErrorMessage(sent.payload, "The mobile verification code could not be sent.") });
+            if (!sent.response.ok) {
+              const providerMessage = apiErrorMessage(
+                sent.payload,
+                "The mobile verification code could not be sent."
+              );
+              const duplicateOrRegistered = /already registered|already been taken|phone.*exists|phone.*used/i.test(providerMessage);
+              sendJson(response, sent.response.status, {
+                error: duplicateOrRegistered
+                  ? "This mobile number is already registered to another account. Use a different application mobile number or contact an administrator."
+                  : providerMessage
+              });
+              return;
+            }
+            sendJson(response, 200, {
+              success: true,
+              message: "A verification code was sent to the application mobile number. It does not need to match any previously registered account phone."
+            });
             return;
           }
           if (requestUrl.pathname === "/api/reporter/mobile-otp/verify" && request.method === "POST") {
@@ -8691,8 +9077,13 @@ const server = http.createServer((request, response) => {
               body: { type: "phone_change", phone, token: body.code.trim() }
             });
             if (!verified.response.ok) {
+              const providerMessage = apiErrorMessage(verified.payload, "The mobile verification code was not accepted.");
               sendJson(response, verified.response.status, {
-                error: apiErrorMessage(verified.payload, "The mobile verification code was not accepted.")
+                error: /invalid|expired|wrong/i.test(providerMessage)
+                  ? "The SMS code is invalid or expired. Send a new code and try again."
+                  : /already registered|already been taken|phone.*used/i.test(providerMessage)
+                    ? "This mobile number is already registered to another account. Update the application mobile number or contact an administrator."
+                    : providerMessage
               });
               return;
             }
@@ -8887,7 +9278,7 @@ const server = http.createServer((request, response) => {
               sendJson(response, 404, { error: "An active or pending credential for this account was not found." });
               return;
             }
-            const html = await renderVerifiedCredentialPrintPage(credential, request);
+            const html = await renderVerifiedCredentialPrintPage(credential, request, session.token);
             response.writeHead(200, {
               "Content-Type": "text/html; charset=utf-8",
               "Cache-Control": "no-store",
@@ -8969,15 +9360,34 @@ const server = http.createServer((request, response) => {
                 sendJson(response, 500, { error: "Reporter review requests could not be loaded." });
                 return;
               }
+              let accessibleDocuments = [];
+              try {
+                accessibleDocuments = await Promise.all((documents.payload || []).map(async (document) => ({
+                  ...document,
+                  preview_url: await signedReporterApplicationDocumentUrl(
+                    document.storage_path,
+                    session.token
+                  )
+                })));
+              } catch (error) {
+                console.error("Reporter submitted document access failed:", error instanceof Error ? error.message : "Document unavailable");
+                accessibleDocuments = (documents.payload || []).map((document) => ({
+                  ...document,
+                  preview_url: null
+                }));
+              }
               data = {
                 ...data,
                 application: {
                   ...data.application,
                   private_details: privateDetails.payload?.[0] || {},
-                  documents: documents.payload || [],
+                  documents: accessibleDocuments,
                   review_requests: reviewRequests.payload[0].review_requests
                 }
               };
+            }
+            if (Array.isArray(data?.credentials)) {
+              data.credentials = await credentialEffectiveStatuses(data.credentials, session.token);
             }
             sendJson(response, 200, {
               success: true,
@@ -9938,6 +10348,31 @@ const server = http.createServer((request, response) => {
     }).catch((error) => {
       console.error("Could not verify employee policy access:", error.message);
       sendJson(response, 503, { error: "Organization policy service is temporarily unavailable." });
+    });
+    return;
+  }
+  if (pathname === "/reporter/dashboard") {
+    void (async () => {
+      const session = await getSession(request, response, userCookie);
+      if (!session) {
+        response.writeHead(302, {
+          Location: "/auth?mode=login&next=%2Freporter%2Fdashboard",
+          "Cache-Control": "no-store"
+        });
+        response.end();
+        return;
+      }
+      const hasAccess = await userHasActiveReporterAccess(session.token, session.identity.id);
+      if (!hasAccess) {
+        response.writeHead(302, { Location: "/reporter", "Cache-Control": "no-store" });
+        response.end();
+        return;
+      }
+      response.setHeader("Cache-Control", "no-store");
+      serveStatic(response, "/reporter-dashboard.html");
+    })().catch((error) => {
+      console.error("Could not verify Reporter dashboard access:", error.message);
+      sendJson(response, 503, { error: "Reporter dashboard is temporarily unavailable." });
     });
     return;
   }

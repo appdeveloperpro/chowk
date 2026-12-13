@@ -20,6 +20,9 @@ let reporterData = null;
 let reporterJobAgreement = null;
 let reporterJobAgreementError = "";
 let reporterOtpSentFor = "";
+let reporterOtpCooldownUntil = 0;
+let reporterDirty = false;
+let reporterUploadInProgress = false;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -87,6 +90,59 @@ function showProgressMessage(text) {
   messagePanel.classList.remove("success");
   messagePanel.classList.add("info");
   messagePanel.hidden = false;
+}
+
+function openReporterConfirmation(title, description, confirmLabel = "Confirm") {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "reporter-confirm-dialog";
+    const form = element("form", "reporter-confirm-form");
+    form.method = "dialog";
+    form.append(
+      element("h2", "", title),
+      element("p", "reporter-card-copy", description)
+    );
+    const actions = element("div", "reporter-confirm-actions");
+    const cancel = element("button", "reporter-button secondary", "Cancel");
+    cancel.type = "button";
+    const confirm = element("button", "reporter-button", confirmLabel);
+    confirm.type = "submit";
+    actions.append(cancel, confirm);
+    form.append(actions);
+    dialog.append(form);
+    document.body.append(dialog);
+    cancel.addEventListener("click", () => dialog.close("cancel"));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      dialog.close("confirm");
+    });
+    dialog.addEventListener("close", () => {
+      resolve(dialog.returnValue === "confirm");
+      dialog.remove();
+    }, { once: true });
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      dialog.close("cancel");
+    });
+    dialog.showModal();
+    cancel.focus();
+  });
+}
+
+function setReporterIntro(application, reporter, activeAccess) {
+  const eyebrow = document.querySelector("#reporter-intro-eyebrow");
+  const heading = document.querySelector("#reporter-intro-heading");
+  const copy = document.querySelector("#reporter-intro-copy");
+  if (!eyebrow || !heading || !copy) return;
+  if (activeAccess) {
+    eyebrow.textContent = "NEWSROOM · REPORTER DASHBOARD";
+    heading.textContent = "Your reporter dashboard";
+    copy.textContent = "Manage onboarding, view your credentials and submitted documents, follow application status, and open your full newsroom workspace.";
+  } else if (application || reporter) {
+    eyebrow.textContent = "NEWSROOM · REPORTER DESK";
+    heading.textContent = "Your reporter application";
+    copy.textContent = "Track review progress, complete requested updates, accept required agreements, verify your mobile number and acknowledge your authority letter.";
+  }
 }
 
 function fieldHeading(text, required = true) {
@@ -605,7 +661,12 @@ function renderApplicationForm(action, existing = null) {
   let draftRevision = 0;
   let isClearingDraft = false;
   clearDraftButton.addEventListener("click", async () => {
-    if (!window.confirm("Clear your saved application details and uploaded draft documents?")) return;
+    const confirmed = await openReporterConfirmation(
+      "Clear saved application draft?",
+      "This removes saved details and uploaded draft documents. Submitted applications are not changed.",
+      "Clear draft"
+    );
+    if (!confirmed) return;
     clearDraftButton.disabled = true;
     isClearingDraft = true;
     clearTimeout(draftSaveTimer);
@@ -663,7 +724,22 @@ function renderApplicationForm(action, existing = null) {
     steps.push(step);
     stepContainers.append(step);
     const indicator = document.createElement("li");
-    indicator.append(element("span", "", String(index + 1)), element("strong", "", title));
+    const indicatorButton = element("button", "reporter-progress-button");
+    indicatorButton.type = "button";
+    indicatorButton.setAttribute("aria-label", `Go to step ${index + 1}: ${title}`);
+    indicatorButton.append(element("span", "", String(index + 1)), element("strong", "", title));
+    indicator.append(indicatorButton);
+    indicatorButton.addEventListener("click", () => {
+      if (index > activeStep) {
+        if (!validateCurrentStep()) return;
+      }
+      activeStep = index;
+      updateSteps();
+      const heading = steps[index].querySelector("legend");
+      heading?.setAttribute("tabindex", "-1");
+      heading?.focus();
+      applicationPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
     progress.append(indicator);
     return step;
   };
@@ -698,14 +774,13 @@ function renderApplicationForm(action, existing = null) {
     const accountSummary = element("div", "reporter-account-summary reporter-field-full");
     accountSummary.append(
       dataItem("Name", identity.full_name || identity.name || "—"),
-      dataItem("Email address", identity.email || "—"),
-      dataItem("Registered phone", identity.phone || "Update your account profile if this is missing.")
+      dataItem("Email address", identity.email || "—")
     );
     profileStep.append(accountSummary);
     profileStep.append(element("p", "reporter-required-hint reporter-field-full", "Fields marked * are required."));
     const savedMobile = String(existing?.private_details?.mobile_number || "").replace(/\D/g, "").slice(-10);
     const mobileNumber = addField(profileStep, "Primary mobile number", "mobile_number", "tel", savedMobile, { minLength: 10, maxLength: 10, pattern: "[0-9]{10}", inputMode: "numeric", autocomplete: "tel" });
-    mobileNumber.closest(".reporter-field").append(element("small", "reporter-field-help", "Enter the 10-digit number for this application. It must be able to receive the SMS OTP."));
+    mobileNumber.closest(".reporter-field").append(element("small", "reporter-field-help", "Enter the 10-digit number for this application. It must be able to receive SMS OTP; it does not need to match a previously registered account phone."));
     highlightRequestedField("mobile_number", mobileNumber);
     const dateOfBirth = addField(profileStep, "Date of birth", "date_of_birth", "date", existing?.private_details?.date_of_birth || "", { max: reporterTodayValue(), autocomplete: "bday" });
     dateOfBirth.closest(".reporter-field").append(element("small", "reporter-field-help", "Applicants must be at least 18 years old."));
@@ -881,10 +956,50 @@ function renderApplicationForm(action, existing = null) {
     documentsStep.append(privacyNote);
     const photoGroup = element("div", "reporter-field-full");
     cropper = createReporterPhotoCropper(photoGroup);
+    const photoStatus = element("small", "reporter-file-status");
+    photoStatus.setAttribute("aria-live", "polite");
+    photoStatus.textContent = applicationFiles.has("profile_photo")
+      ? "Current profile photo on file."
+      : "No profile photo selected.";
+    photoGroup.append(photoStatus);
+    if (!resubmitting) {
+      const removePhoto = element("button", "reporter-button secondary", "Remove selected photo");
+      removePhoto.type = "button";
+      removePhoto.hidden = !applicationFiles.has("profile_photo");
+      removePhoto.addEventListener("click", async () => {
+        const persisted = persistedDocuments.get("profile_photo");
+        removePhoto.disabled = true;
+        try {
+          if (persisted?.storage_path) {
+            await request("/api/reporter/application-documents", "DELETE", {
+              storage_path: persisted.storage_path,
+              reason: "upload_abandoned"
+            });
+          }
+          applicationFiles.delete("profile_photo");
+          persistedDocuments.delete("profile_photo");
+          cropper.input.value = "";
+          cropper.input.required = true;
+          updateFieldHeading(cropper.input);
+          photoStatus.textContent = "No profile photo selected.";
+          removePhoto.hidden = true;
+          await saveDraftNow();
+        } catch (error) {
+          showMessage(error.message);
+        } finally {
+          removePhoto.disabled = false;
+        }
+      });
+      photoGroup.append(removePhoto);
+      cropper.input.addEventListener("change", () => {
+        if (cropper.input.files?.[0]) removePhoto.hidden = false;
+      });
+    }
     cropper.input.addEventListener("change", () => {
       const file = cropper.input.files?.[0];
       if (file) {
         applicationFiles.set("profile_photo", file);
+        photoStatus.textContent = `Selected: ${file.name} (${Math.ceil(file.size / 1024)} KB)`;
         scheduleDraftSave();
         if (!resubmitting && form.querySelector('[name="document_processing_consent"]').checked) {
           saveDraftPhoto(file).catch((error) => {
@@ -918,6 +1033,45 @@ function renderApplicationForm(action, existing = null) {
         ? requestedFields.get(type)?.kind === "reupload"
         : !applicationFiles.has(type);
       label.append(fieldHeading(labelText, input.required));
+      const fileStatus = element("small", "reporter-file-status");
+      fileStatus.setAttribute("aria-live", "polite");
+      fileStatus.textContent = applicationFiles.has(type)
+        ? "Current document on file. Choose a replacement if needed."
+        : "No document selected.";
+      label.append(fileStatus);
+      if (!resubmitting) {
+        const removeDocument = element("button", "reporter-button secondary", "Remove selected document");
+        removeDocument.type = "button";
+        removeDocument.hidden = !applicationFiles.has(type);
+        removeDocument.addEventListener("click", async () => {
+          const persisted = persistedDocuments.get(type);
+          removeDocument.disabled = true;
+          try {
+            if (persisted?.storage_path) {
+              await request("/api/reporter/application-documents", "DELETE", {
+                storage_path: persisted.storage_path,
+                reason: "upload_abandoned"
+              });
+            }
+            applicationFiles.delete(type);
+            persistedDocuments.delete(type);
+            input.value = "";
+            input.required = true;
+            updateFieldHeading(input);
+            fileStatus.textContent = "No document selected.";
+            removeDocument.hidden = true;
+            await saveDraftNow();
+          } catch (error) {
+            showMessage(error.message);
+          } finally {
+            removeDocument.disabled = false;
+          }
+        });
+        label.append(removeDocument);
+        input.addEventListener("change", () => {
+          if (input.files?.[0]) removeDocument.hidden = false;
+        });
+      }
       input.addEventListener("change", () => {
         const file = input.files?.[0];
         if (!file) return;
@@ -929,6 +1083,7 @@ function renderApplicationForm(action, existing = null) {
         }
         input.setCustomValidity("");
         applicationFiles.set(type, file);
+        fileStatus.textContent = `Selected: ${file.name} (${Math.ceil(file.size / 1024)} KB)`;
         if (!resubmitting && form.querySelector('[name="document_processing_consent"]').checked) {
           uploadDraftDocument(type, file).catch((error) => {
             draftStatus.textContent = `Draft document could not be saved: ${error.message}`;
@@ -1076,6 +1231,9 @@ function renderApplicationForm(action, existing = null) {
         step.hidden = index !== activeStep;
         progress.children[index].classList.toggle("is-active", index === activeStep);
         progress.children[index].classList.toggle("is-complete", index < activeStep);
+        progress.children[index].setAttribute("aria-current", index === activeStep ? "step" : "false");
+        const progressButton = progress.children[index].querySelector("button");
+        if (progressButton) progressButton.setAttribute("aria-current", index === activeStep ? "step" : "false");
       });
       const bankStepIsActive = steps[activeStep]?.contains(accountNumberConfirm) === true;
       const bankFieldsRequired = bankStepIsActive && bankAccountConfirmationRequired();
@@ -1167,7 +1325,15 @@ function renderApplicationForm(action, existing = null) {
   applicationPanel.append(form);
   attachReporterLiveValidation(form);
   form.addEventListener("input", () => scheduleDraftSave());
+  const markReporterDirty = () => {
+    reporterDirty = true;
+  };
+  form.addEventListener("input", () => {
+    markReporterDirty();
+    scheduleDraftSave();
+  });
   form.addEventListener("change", (event) => {
+    reporterDirty = true;
     if (event.target.name === "document_processing_consent" && event.target.checked) {
       persistDraftDocuments(false).then(() => {
         const selectedPhoto = cropper.input.files?.[0];
@@ -1250,6 +1416,7 @@ function renderApplicationForm(action, existing = null) {
       await request("/api/reporter/application-draft", "PUT", collectDraft());
       if (revision !== draftRevision) return;
       draftStatus.textContent = "Draft saved to your account.";
+      reporterDirty = false;
       clearDraftButton.hidden = false;
       await cleanupReplacedDraftDocuments();
     });
@@ -1396,8 +1563,17 @@ function renderApplicationForm(action, existing = null) {
             element("span", "", `Coverage Area: ${selectedCoverageArea?.name || "—"}`),
             element("span", "", "Reporter position: Assigned by the review team."),
             element("span", "", `Preferred locations: ${preferredLocationValues.join(", ") || "None provided"}`),
-            element("span", "", `Emergency contact: ${String(values.get("emergency_contact_name") || "")} · ${String(values.get("emergency_contact_phone") || "")}`),
-            element("span", "", `Documents attached: ${new Set([...applicationFiles.keys(), ...(cropper.input.files?.length ? ["profile_photo"] : [])]).size} of 5`),
+            element("span", "", `Date of birth: ${String(values.get("date_of_birth") || "—")}`),
+            element("span", "", `Permanent address: ${[
+              values.get("permanent_address_line1"),
+              values.get("permanent_address_line2"),
+              values.get("permanent_address_city"),
+              values.get("permanent_address_district"),
+              values.get("permanent_address_state"),
+              values.get("permanent_address_postal_code")
+            ].filter(Boolean).join(", ") || "—"}`),
+            element("span", "", `Emergency contact: ${String(values.get("emergency_contact_name") || "—")} · ${String(values.get("emergency_contact_relationship") || "—")} · ${String(values.get("emergency_contact_phone") || "—")}`),
+            element("span", "", `Documents attached: ${new Set([...applicationFiles.keys(), ...(cropper.input.files?.length ? ["profile_photo"] : [])]).size} of 5 · profile photo, masked Aadhaar, PAN and bank proof`),
             element("span", "", `Bank account ending: ${String(values.get("bank_account_number") || "").replace(/\s/g, "").slice(-4) || "—"}`),
             element("span", "", "An admin reviews this application. Your account stays a subscriber until onboarding is complete.")
           ])
@@ -1406,7 +1582,11 @@ function renderApplicationForm(action, existing = null) {
       edit.type = "button";
       edit.addEventListener("click", () => {
         summary.hidden = true;
+        activeStep = 0;
         updateSteps();
+        const firstHeading = steps[0]?.querySelector("legend");
+        firstHeading?.setAttribute("tabindex", "-1");
+        firstHeading?.focus();
         applicationPanel.scrollIntoView({ behavior: "smooth", block: "start" });
       });
       summary.append(edit);
@@ -1419,6 +1599,7 @@ function renderApplicationForm(action, existing = null) {
     }
     submit.disabled = true;
     submit.textContent = "Submitting…";
+    reporterUploadInProgress = true;
     const values = new FormData(form);
     const uploadedDocuments = [];
     const newlyUploadedDocuments = [];
@@ -1536,6 +1717,8 @@ function renderApplicationForm(action, existing = null) {
         returnToBankAccountConfirmation();
       }
     } finally {
+      reporterUploadInProgress = false;
+      reporterDirty = false;
       submit.disabled = false;
       submit.textContent = resubmitting ? "Confirm and resubmit" : "Confirm and submit";
     }
@@ -1990,6 +2173,23 @@ function dataItem(label, value, code = false) {
   return item;
 }
 
+function startReporterOtpCooldown(sendButton) {
+  reporterOtpCooldownUntil = Date.now() + 60_000;
+  sendButton.disabled = true;
+  const tick = () => {
+    const remaining = Math.max(0, Math.ceil((reporterOtpCooldownUntil - Date.now()) / 1000));
+    sendButton.textContent = remaining
+      ? `Resend available in ${remaining}s`
+      : (reporterOtpSentFor ? "Resend OTP" : "Send OTP");
+    if (remaining) {
+      window.setTimeout(tick, 250);
+    } else {
+      sendButton.disabled = false;
+    }
+  };
+  tick();
+}
+
 function renderReporterMobileOtp(application) {
   if (!["approved", "active"].includes(application.status)) return;
   const panel = element("section", "reporter-onboarding-step");
@@ -2010,7 +2210,7 @@ function renderReporterMobileOtp(application) {
     panel.append(element(
       "p",
       "reporter-card-copy",
-      `Verify ${mobileHint} by SMS OTP. Administrator confirmation alone does not activate this requirement. Resending is limited to once every 60 seconds.`
+      `Verify ${mobileHint} by SMS OTP. This number does not need to match a previously registered account phone or an administrator-confirmed number. Administrator confirmation alone does not activate this requirement. Resending is limited to once every 60 seconds.`
     ));
     const send = element(
       "button",
@@ -2024,12 +2224,14 @@ function renderReporterMobileOtp(application) {
         const result = await request("/api/reporter/mobile-otp/send", "POST", {});
         reporterOtpSentFor = String(application.id);
         showMessage(result.message || "A verification code was sent to your application mobile number.", true);
+        startReporterOtpCooldown(send);
         renderStatus();
       } catch (error) {
         showMessage(error.message);
         send.disabled = false;
       }
     });
+    if (Date.now() < reporterOtpCooldownUntil) startReporterOtpCooldown(send);
     panel.append(send);
     if (reporterOtpSentFor === String(application.id)) {
       const form = element("form", "staff-agreement-form");
@@ -2295,9 +2497,13 @@ function renderStatus() {
   }
   statusPanel.append(element("h2", "", reporter ? "Reporter profile" : "Reporter application progress"));
   if (hasReporterAccess) {
-    const deskLink = element("a", "reporter-button", "Open story submission desk");
+    const actions = element("div", "reporter-credential-actions");
+    const reporterHub = element("a", "reporter-button", "Open Reporter dashboard");
+    reporterHub.href = "/reporter/dashboard";
+    const deskLink = element("a", "reporter-button secondary", "Open full newsroom workspace");
     deskLink.href = "/workspace";
-    statusPanel.append(deskLink);
+    actions.append(reporterHub, deskLink);
+    statusPanel.append(actions);
   }
   if (application) {
     const isRejected = application.status === "rejected";
@@ -2509,6 +2715,40 @@ function renderStatus() {
       statusPanel.append(history);
     }
   }
+  const submittedDocuments = Array.isArray(application?.documents) ? application.documents : [];
+  if (submittedDocuments.length) {
+    statusPanel.append(element("h3", "", "Your submitted documents"));
+    const refreshDocuments = element("button", "reporter-button secondary", "Refresh document links");
+    refreshDocuments.type = "button";
+    refreshDocuments.addEventListener("click", async () => {
+      refreshDocuments.disabled = true;
+      await loadReporterDesk();
+    });
+    statusPanel.append(refreshDocuments);
+    const documentGrid = element("div", "reporter-data-grid");
+    const documentLabels = {
+      profile_photo: "Profile photo",
+      aadhaar_front: "Masked Aadhaar front",
+      aadhaar_back: "Masked Aadhaar back",
+      pan_card: "PAN card",
+      bank_proof: "Bank proof"
+    };
+    submittedDocuments.forEach((document) => {
+      const item = element("div", "reporter-data-item");
+      item.append(element("span", "", documentLabels[document.document_type] || document.document_type));
+      if (document.preview_url) {
+        const link = element("a", "", "View / download");
+        link.href = document.preview_url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        item.append(link);
+      } else {
+        item.append(element("strong", "", "Private document"));
+      }
+      documentGrid.append(item);
+    });
+    statusPanel.append(documentGrid);
+  }
   if (application?.status === "needs_information") {
     renderApplicationForm("resubmit", application);
   } else if (application?.status === "rejected") {
@@ -2537,7 +2777,8 @@ function renderCredentials() {
   }
   credentials.forEach((credential) => {
     let displayStatus = currentCredentialStatus(credential);
-    if (credential.role === "reporter"
+    if (!credential.effective_status
+        && credential.role === "reporter"
         && ["active", "pending_acceptance"].includes(displayStatus)) {
       const scope = credential.scope || credential.scope_snapshot || {};
       const reporterCode = reporterData.reporter?.reporter_code || "";
@@ -2670,6 +2911,7 @@ function formatDate(value) {
 }
 
 function currentCredentialStatus(credential) {
+  if (credential.effective_status) return credential.effective_status;
   if (!["active", "pending_acceptance"].includes(credential.status)) return credential.status;
   const today = new Date().toISOString().slice(0, 10);
   if (credential.valid_until < today) return "expired";
@@ -2691,7 +2933,7 @@ async function loadReporterDesk() {
   } catch (error) {
     if (error.message === "Sign in to access your reporter account.") {
       const signInLink = element("a", "reporter-button", "Sign in or create an account");
-      signInLink.href = "/auth?mode=login";
+      signInLink.href = "/auth?mode=login&next=%2Freporter";
       renderReporterDeskFailure("Sign in to continue", error.message, signInLink);
     } else {
       const retry = element("button", "reporter-button", "Try again");
@@ -2709,6 +2951,7 @@ async function loadReporterDesk() {
 
   identity = sessionResult.identity;
   sessionPanel.className = "reporter-card";
+  sessionPanel.removeAttribute("aria-busy");
   sessionPanel.replaceChildren(
     element("h2", "", `Welcome, ${identity.name || identity.email}`),
     element("p", "reporter-card-copy", `Account role: ${identity.role}. Reporter access is activated only after application approval and required onboarding acknowledgements.`)
@@ -2733,6 +2976,11 @@ async function loadReporterDesk() {
     };
     reporterJobAgreement = agreementResult.data?.agreement || null;
     reporterJobAgreementError = agreementResult.error || "";
+    setReporterIntro(
+      reporterData.application,
+      reporterData.reporter,
+      reporterData.active_reporter_access === true
+    );
     renderStatus();
     renderCredentials();
     return true;
@@ -2782,5 +3030,11 @@ function renderReporterDeskFailure(title, description, action) {
   statusPanel.hidden = true;
   credentialsPanel.hidden = true;
 }
+
+window.addEventListener("beforeunload", (event) => {
+  if (!reporterDirty && !reporterUploadInProgress) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 
 loadReporterDesk();

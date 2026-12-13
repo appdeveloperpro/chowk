@@ -985,6 +985,7 @@ function dateInputValue(date = new Date()) {
 }
 
 function currentCredentialStatus(credential) {
+  if (credential.effective_status) return credential.effective_status;
   if (!["active", "pending_acceptance"].includes(credential.status)) return credential.status;
   const today = new Date().toISOString().slice(0, 10);
   if (credential.valid_until < today) return "expired";
@@ -1802,7 +1803,9 @@ function renderReporterAdminSection(section, root, data) {
       const reporter = data.staff?.find((person) =>
         person.id === credential.subject_user_id_snapshot && person.onboarding_status
       );
-      if (reporter && ["active", "pending_acceptance"].includes(status)) {
+      if (!credential.effective_status
+          && reporter
+          && ["active", "pending_acceptance"].includes(status)) {
         const scope = credential.scope_snapshot || {};
         const assignmentMatches = reporter.reporter_assignment_scopes?.some((assignment) =>
           assignment.state_code === scope.state_code
@@ -1866,10 +1869,11 @@ function renderReporterAdminSection(section, root, data) {
           credential.scope_snapshot?.city_name
         ].filter(Boolean).join(" · ") || "—",
         valid_until: formatDate(credential.valid_until),
+        _credential: credential,
         id: credential.id
       };
     });
-    reporterActionButton(root, "Issue credential", () => void openCredentialDialog(data.staff || []));
+    reporterActionButton(root, "Issue credential", () => void openCredentialDialog(data.staff || [], credentials));
     reporterPanel(root, "Issued staff credentials", rows, section);
     const cleanupRows = (Array.isArray(data.cleanup_tasks) ? data.cleanup_tasks : []).map((task) => {
       const pathSegments = String(task.storage_path || "").split("/");
@@ -2625,7 +2629,7 @@ async function openDistrictRangeDialog(locations) {
   );
 }
 
-async function openCredentialDialog(staff) {
+async function openCredentialDialog(staff, existingCredentials = []) {
   const eligibleStaff = staff.filter((person) => person.onboarding_status
     ? person.can_issue_id_card || person.can_receive_authority_letter
     : ["reporter", "moderator", "editor"].includes(person.role));
@@ -2727,7 +2731,18 @@ async function openCredentialDialog(staff) {
       setKind();
     },
     async (values) => {
-      await apiRequest("admin/reporter-credentials", "POST", Object.fromEntries(values.entries()));
+      const payload = Object.fromEntries(values.entries());
+      const existing = existingCredentials.find((credential) =>
+        String(credential.subject_user_id_snapshot) === String(payload.user_id)
+        && credential.credential_type === payload.credential_type
+        && ["active", "pending_acceptance"].includes(credential.status)
+      );
+      if (existing && !window.confirm(
+        `Reissuing this ${payload.credential_type === "id_card" ? "ID card" : "authority letter"} will immediately supersede ${existing.reference_code}. Continue?`
+      )) {
+        throw new Error("Reissue cancelled.");
+      }
+      await apiRequest("admin/reporter-credentials", "POST", payload);
       await loadSection("reporter-credentials");
     },
     "Issue credential"
@@ -6462,8 +6477,13 @@ function addRowActions(container, row, section) {
     return;
   }
 
+  if (section === "reporter-credentials") {
+    rowButton(container, "Details", () => openCredentialDetailsDialog(row._credential));
+  }
+
   if (section === "reporter-credentials"
       && ["active", "pending_acceptance"].includes(row._stored_status)) {
+    rowButton(container, "Details", () => openCredentialDetailsDialog(row._credential));
     rowButton(container, "Print / QR", () => {
       const printWindow = window.open(
         proxyUrl(`admin/reporter-credentials/${id}/print`),
@@ -7466,6 +7486,35 @@ function addReviewRequestControl(container, field, label, actionKinds, requestCo
   controls.append(toggleLabel, editor);
   container.append(controls);
   requestControls.push({ field, label, checkbox, editor, kind, instruction, validateInstruction });
+}
+
+function openCredentialDetailsDialog(credential) {
+  if (!credential) return;
+  openFormDialog(
+    "Credential audit details",
+    "Credential snapshots and lifecycle events are retained for verification and administration.",
+    (form) => {
+      [
+        ["Reference", credential.reference_code],
+        ["Type", credential.credential_type?.replaceAll("_", " ")],
+        ["Effective status", credential.effective_status || credential.status?.replaceAll("_", " ")],
+        ["Issued", credential.issued_at ? formatDateTime(credential.issued_at) : "—"],
+        ["Issued by", credential.issued_by_name_snapshot || "—"],
+        ["Acknowledged", credential.acknowledged_at ? formatDateTime(credential.acknowledged_at) : "Not acknowledged"],
+        ["Acknowledged name", credential.acknowledged_name || "—"],
+        ["Revoked", credential.revoked_at ? formatDateTime(credential.revoked_at) : "Not revoked"],
+        ["Revocation reason", credential.revoked_reason || "—"],
+        ["Valid from", formatDate(credential.valid_from)],
+        ["Valid until", formatDate(credential.valid_until)]
+      ].forEach(([label, value]) => {
+        const row = makeElement("div", "admin-form-field");
+        row.append(makeElement("span", "", label), makeElement("strong", "", String(value || "—")));
+        form.append(row);
+      });
+    },
+    async () => {},
+    "Close"
+  );
 }
 
 function openCredentialRevokeDialog(id, refresh) {

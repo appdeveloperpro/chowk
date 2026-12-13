@@ -2768,6 +2768,208 @@ model user_coverage_assignments {
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model reporter_profile_preferences {
+  user_id                   String   @id @db.Uuid
+  preferred_language        String   @default("")
+  availability_note         String   @default("")
+  notification_email        Boolean  @default(true)
+  notification_sms          Boolean  @default(true)
+  notification_in_app       Boolean  @default(true)
+  public_profile_enabled    Boolean  @default(false)
+  public_profile_slug       String?
+  public_bio                String   @default("")
+  emergency_safety_opt_in   Boolean  @default(false)
+  updated_at                DateTime @default(now()) @db.Timestamptz(6)
+  @@schema("public")
+}
+
+model reporter_pitches {
+  id                    BigInt    @id @default(autoincrement())
+  user_id               String    @db.Uuid
+  title                 String
+  summary               String
+  proposed_location_id  BigInt?
+  status                String    @default("submitted")
+  editorial_note        String    @default("")
+  submitted_at          DateTime  @default(now()) @db.Timestamptz(6)
+  reviewed_at           DateTime? @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([user_id, updated_at(sort: Desc)])
+  @@schema("public")
+}
+
+model reporter_field_notes {
+  id          BigInt   @id @default(autoincrement())
+  user_id     String   @db.Uuid
+  pitch_id    BigInt?
+  article_id  BigInt?
+  note_type   String   @default("general")
+  content     String
+  evidence    Json     @default("{}")
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  @@index([user_id, created_at(sort: Desc)])
+  @@schema("public")
+}
+
+model reporter_tasks {
+  id          BigInt    @id @default(autoincrement())
+  user_id     String    @db.Uuid
+  pitch_id    BigInt?
+  article_id  BigInt?
+  title       String
+  description String    @default("")
+  status      String    @default("open")
+  due_at      DateTime? @db.Timestamptz(6)
+  assigned_by String?   @db.Uuid
+  completed_at DateTime? @db.Timestamptz(6)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([user_id, status])
+  @@schema("public")
+}
+
+model reporter_calendar_events {
+  id          BigInt    @id @default(autoincrement())
+  user_id     String    @db.Uuid
+  title       String
+  description String    @default("")
+  event_type  String    @default("event")
+  starts_at   DateTime  @db.Timestamptz(6)
+  ends_at     DateTime? @db.Timestamptz(6)
+  location_id BigInt?
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([user_id, starts_at])
+  @@schema("public")
+}
+
+model reporter_availability {
+  id             BigInt   @id @default(autoincrement())
+  user_id        String   @db.Uuid
+  available_from DateTime @db.Date
+  available_until DateTime @db.Date
+  note           String   @default("")
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  @@index([user_id, available_from(sort: Desc)])
+  @@schema("public")
+}
+
+model reporter_leave_requests {
+  id           BigInt   @id @default(autoincrement())
+  user_id      String   @db.Uuid
+  leave_from   DateTime @db.Date
+  leave_until  DateTime @db.Date
+  reason       String
+  status       String   @default("pending")
+  reviewer_note String  @default("")
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
+  @@index([user_id, created_at(sort: Desc)])
+  @@schema("public")
+}
+
+model reporter_expenses {
+  id                BigInt   @id @default(autoincrement())
+  user_id           String   @db.Uuid
+  expense_date      DateTime @db.Date
+  category          String
+  amount            Decimal  @db.Decimal(12, 2)
+  currency          String   @default("INR")
+  description       String
+  proof_storage_path String?
+  status            String   @default("submitted")
+  reviewer_note     String   @default("")
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+  @@index([user_id, created_at(sort: Desc)])
+  @@schema("public")
+}
+
+model reporter_payouts {
+  id              BigInt    @id @default(autoincrement())
+  user_id         String    @db.Uuid
+  period_start    DateTime  @db.Date
+  period_end      DateTime  @db.Date
+  gross_amount    Decimal   @db.Decimal(12, 2)
+  deduction_amount Decimal  @db.Decimal(12, 2)
+  net_amount      Decimal   @db.Decimal(12, 2)
+  status          String    @default("scheduled")
+  reference       String    @default("")
+  paid_at         DateTime? @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  @@index([user_id, period_end(sort: Desc)])
+  @@schema("public")
+}
+
+model reporter_training {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title         String
+  description   String    @default("")
+  training_type String    @default("compliance")
+  is_required   Boolean   @default(false)
+  expires_at    DateTime? @db.Timestamptz(6)
+  is_active     Boolean   @default(true)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  @@schema("public")
+}
+
+model reporter_training_completions {
+  id                    BigInt    @id @default(autoincrement())
+  user_id               String    @db.Uuid
+  training_id           String    @db.Uuid
+  completed_at          DateTime  @default(now()) @db.Timestamptz(6)
+  expires_at            DateTime? @db.Timestamptz(6)
+  certificate_reference String    @default("")
+  @@unique([user_id, training_id])
+  @@schema("public")
+}
+
+model reporter_support_tickets {
+  id          BigInt   @id @default(autoincrement())
+  user_id     String   @db.Uuid
+  category    String
+  subject     String
+  description String
+  priority    String   @default("normal")
+  status      String   @default("open")
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @db.Timestamptz(6)
+  @@index([user_id, updated_at(sort: Desc)])
+  @@schema("public")
+}
+
+model reporter_support_messages {
+  id             BigInt   @id @default(autoincrement())
+  ticket_id      BigInt
+  sender_user_id String   @db.Uuid
+  message        String
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  @@index([ticket_id, created_at])
+  @@schema("public")
+}
+
+model reporter_safety_checkins {
+  id            BigInt   @id @default(autoincrement())
+  user_id       String   @db.Uuid
+  status        String
+  note          String   @default("")
+  location_text String   @default("")
+  latitude      Decimal? @db.Decimal(9, 6)
+  longitude     Decimal? @db.Decimal(9, 6)
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  @@index([user_id, created_at(sort: Desc)])
+  @@schema("public")
+}
+
+model reporter_activity_events {
+  id          BigInt   @id @default(autoincrement())
+  user_id     String   @db.Uuid
+  event_type  String
+  title       String
+  description String   @default("")
+  action      String   @default("")
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  @@index([user_id, created_at(sort: Desc)])
+  @@schema("public")
+}
+
 model user_notifications {
   id         BigInt    @id @default(autoincrement())
   user_id    String    @db.Uuid

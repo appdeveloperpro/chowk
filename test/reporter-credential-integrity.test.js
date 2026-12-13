@@ -9,6 +9,7 @@ const mobileCorrectionMigration = read("../supabase/migrations/0125_reporter_mob
 const server = read("../src/server.js");
 const reporter = read("../public/reporter.js");
 const admin = read("../public/admin-dashboard.js");
+const credentialUi = read("../public/credential.js");
 
 test("SMS OTP sending is agreement-first and rate-limited persistently", () => {
   assert.match(migration, /chowk_reporter_reserve_mobile_otp_send/);
@@ -62,4 +63,33 @@ test("admins can see the confirmed OTP timestamp", () => {
   assert.match(migration, /phone_confirmed_at timestamptz,[\s\S]*?reporter_access_active boolean/);
   assert.match(server, /reporter_mobile_otp_verified_at/);
   assert.match(admin, /Verified by OTP · \$\{formatDateTime\(details\.mobile_otp_verified_at\)\}/);
+});
+
+test("credential administration includes active reporters and effective status", () => {
+  assert.match(server, /role=in\.\(moderator,editor,reporter,subscriber\)/);
+  assert.match(server, /credentialEffectiveStatuses/);
+  assert.match(server, /effective_status/);
+  assert.match(admin, /credential\.effective_status/);
+  assert.match(reporter, /credential\.effective_status/);
+});
+
+test("credential reissue and audit lifecycle are visible to admins", () => {
+  assert.match(admin, /Reissuing this/);
+  assert.match(admin, /openCredentialDetailsDialog/);
+  assert.match(admin, /Revocation reason/);
+  assert.match(admin, /Acknowledged name/);
+  assert.match(server, /acknowledged_name,acknowledged_at,revoked_by/);
+});
+
+test("credential printing authorizes reporter photos and degrades safely", () => {
+  assert.match(server, /renderVerifiedCredentialPrintPage\(credential, request, session\.token\)/);
+  assert.match(server, /ID card photo fallback used/);
+  assert.match(server, /catch \(error\)[\s\S]*?fields\.photo = ""/);
+});
+
+test("public credential verification handles malformed and unavailable states", () => {
+  assert.match(server, /This credential verification token is invalid or incomplete/);
+  assert.match(credentialUi, /Try again/);
+  assert.match(credentialUi, /temporarily unavailable/);
+  assert.match(credentialUi, /No matching Chowk credential/);
 });

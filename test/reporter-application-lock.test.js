@@ -350,6 +350,21 @@ test("reporter mobile activation requires applicant SMS OTP rather than admin co
   assert.match(reporterUi, /mobile_otp_verified/);
 });
 
+test("Reporter OTP does not require a previously registered account phone", () => {
+  assert.match(reporterUi, /does not need to match a previously registered account phone/);
+  assert.match(reporterUi, /does not need to match a previously registered account phone/);
+  assert.doesNotMatch(reporterUi, /Registered phone/);
+  assert.match(server, /does not need to match any previously registered account phone/);
+});
+
+test("Reporters can retrieve their own submitted documents and native roles get workspace access", () => {
+  assert.match(server, /accessibleDocuments[\s\S]*?signedReporterApplicationDocumentUrl/);
+  assert.match(reporterUi, /Your submitted documents/);
+  assert.match(reporterUi, /View \/ download/);
+  assert.match(server, /!hasNativeNewsroomRole[\s\S]*?userHasOrganizationCapability/);
+  assert.match(reporterUi, /Open Reporter dashboard/);
+});
+
 test("failed private-file cleanup still has visible admin recovery", () => {
   assert.match(onboardingIntegrityMigration, /chowk_admin_verify_reporter_mobile/);
   assert.match(onboardingIntegrityMigration, /new\.mobile_number is distinct from old\.mobile_number/);

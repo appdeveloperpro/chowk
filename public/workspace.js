@@ -16,11 +16,26 @@ const thumbnailCandidatesPanel = document.querySelector("#video-thumbnail-candid
 const thumbnailOptions = document.querySelector("#video-thumbnail-options");
 const thumbnailPreview = document.querySelector("#story-thumbnail-preview");
 const thumbnailPreviewImage = document.querySelector("#story-thumbnail-preview-image");
+const workflowDialog = document.querySelector("#workflow-dialog");
+const workflowForm = document.querySelector("#workflow-form");
 
 let identity = null;
 let workspaceRole = null;
 let workspaceData = { articles: [], categories: [], articleTypes: [] };
 let editingArticle = null;
+let workspacePageOffset = 0;
+const workspacePageSize = 50;
+let assetPageOffset = 0;
+const assetPageSize = 50;
+let assetTotal = 0;
+let assetLoadGeneration = 0;
+let canManageWorkspaceMedia = false;
+let canUploadWorkspaceMedia = false;
+let storyHasUnsavedChanges = false;
+let workspaceLoadGeneration = 0;
+let workflowDialogResolve = null;
+let workflowDialogValue = null;
+let storySearchTimer = null;
 let assetPickerTarget = null;
 let currentVideoAssetId = null;
 let pendingThumbnailBlob = null;
@@ -265,6 +280,7 @@ function renderThumbnailCandidates(candidates) {
     button.addEventListener("click", () => {
       if (pendingThumbnailUploadPath) pendingThumbnailUploadPath = null;
       pendingThumbnailBlob = candidate.blob;
+      storyHasUnsavedChanges = true;
       updateThumbnailAltRequirement();
       setThumbnailPreview(candidate.previewUrl, `Selected frame near ${candidate.time.toFixed(1)} seconds`);
       thumbnailOptions.querySelectorAll(".video-thumbnail-option").forEach((option) => {
@@ -373,6 +389,7 @@ function renderAssetLibrary(assets) {
       useButton.type = "button";
       useButton.addEventListener("click", async () => {
         storyForm.elements[assetPickerTarget].value = asset.storage_path;
+        storyHasUnsavedChanges = true;
         if (assetPickerTarget === "thumbnail_url") {
           pendingThumbnailBlob = null;
           pendingThumbnailUploadPath = null;
@@ -418,68 +435,77 @@ function renderAssetLibrary(assets) {
       }
     });
     actions.append(copyButton);
-    const archiveButton = makeElement("button", "workspace-button secondary",
-      asset.status === "active" ? "Archive" : "Restore");
-    archiveButton.type = "button";
-    archiveButton.addEventListener("click", async () => {
-      const nextStatus = asset.status === "active" ? "archived" : "active";
-      if (nextStatus === "archived"
-          && !window.confirm(`Archive “${asset.title}”? It will no longer be offered for reuse.`)) return;
-      archiveButton.disabled = true;
-      try {
-        await request(`/api/workspace/assets/${asset.id}`, "PATCH", { status: nextStatus });
-        await loadAssetLibrary();
-      } catch (error) {
-        assetStatus.textContent = error.message;
-        archiveButton.disabled = false;
-      }
-    });
-    actions.append(archiveButton);
+    if (canManageWorkspaceMedia) {
+      const archiveButton = makeElement("button", "workspace-button secondary",
+        asset.status === "active" ? "Archive" : "Restore");
+      archiveButton.type = "button";
+      archiveButton.addEventListener("click", async () => {
+        const nextStatus = asset.status === "active" ? "archived" : "active";
+        if (nextStatus === "archived"
+            && !window.confirm(`Archive “${asset.title}”? It will no longer be offered for reuse.`)) return;
+        archiveButton.disabled = true;
+        try {
+          await request(`/api/workspace/assets/${asset.id}`, "PATCH", { status: nextStatus });
+          await loadAssetLibrary();
+        } catch (error) {
+          assetStatus.textContent = error.message;
+          archiveButton.disabled = false;
+        }
+      });
+      actions.append(archiveButton);
+    }
     card.append(actions);
 
-    const details = makeElement("details", "asset-library-edit");
-    details.append(makeElement("summary", "", "Edit metadata"));
-    const form = makeElement("form");
-    form.append(
-      assetEditorField("Asset title", "title", asset.title),
-      assetEditorField("Alternative text", "alt_text", asset.alt_text),
-      assetEditorField("Description", "description", asset.description, true),
-      assetEditorField("Tags (comma-separated)", "tags", asset.tags),
-      assetEditorField("Credit / source", "credit_line", asset.credit_line),
-      assetEditorField("License", "license_name", asset.license_name)
-    );
-    const saveButton = makeElement("button", "workspace-button secondary", "Save metadata");
-    saveButton.type = "submit";
-    form.append(saveButton);
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      saveButton.disabled = true;
-      const values = new FormData(form);
-      const tags = String(values.get("tags") || "").split(",").map((tag) => tag.trim()).filter(Boolean);
-      try {
-        await request(`/api/workspace/assets/${asset.id}`, "PATCH", {
-          title: values.get("title"),
-          alt_text: values.get("alt_text"),
-          description: values.get("description"),
-          tags,
-          credit_line: values.get("credit_line"),
-          license_name: values.get("license_name")
-        });
-        await loadAssetLibrary();
-      } catch (error) {
-        assetStatus.textContent = error.message;
-        saveButton.disabled = false;
-      }
-    });
-    details.append(form);
-    card.append(details);
+    if (canManageWorkspaceMedia) {
+      const details = makeElement("details", "asset-library-edit");
+      details.append(makeElement("summary", "", "Edit metadata"));
+      const form = makeElement("form");
+      form.append(
+        assetEditorField("Asset title", "title", asset.title),
+        assetEditorField("Alternative text", "alt_text", asset.alt_text),
+        assetEditorField("Description", "description", asset.description, true),
+        assetEditorField("Tags (comma-separated)", "tags", asset.tags),
+        assetEditorField("Credit / source", "credit_line", asset.credit_line),
+        assetEditorField("License", "license_name", asset.license_name)
+      );
+      const saveButton = makeElement("button", "workspace-button secondary", "Save metadata");
+      saveButton.type = "submit";
+      form.append(saveButton);
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        saveButton.disabled = true;
+        const values = new FormData(form);
+        const tags = String(values.get("tags") || "").split(",").map((tag) => tag.trim()).filter(Boolean);
+        try {
+          await request(`/api/workspace/assets/${asset.id}`, "PATCH", {
+            title: values.get("title"),
+            alt_text: values.get("alt_text"),
+            description: values.get("description"),
+            tags,
+            credit_line: values.get("credit_line"),
+            license_name: values.get("license_name")
+          });
+          await loadAssetLibrary();
+        } catch (error) {
+          assetStatus.textContent = error.message;
+          saveButton.disabled = false;
+        }
+      });
+      details.append(form);
+      card.append(details);
+    }
     assetGrid.append(card);
   });
 }
 
 async function loadAssetLibrary() {
+  const generation = ++assetLoadGeneration;
   assetStatus.textContent = "Loading Asset Library…";
+  document.querySelector("#asset-page-previous").disabled = true;
+  document.querySelector("#asset-page-next").disabled = true;
   const query = new URLSearchParams();
+  query.set("limit", String(assetPageSize));
+  query.set("offset", String(assetPageOffset));
   const search = assetSearch.value.trim();
   const type = assetTypeFilter.value;
   const status = assetStatusFilter.value;
@@ -489,10 +515,33 @@ async function loadAssetLibrary() {
   try {
     const queryString = query.toString();
     const result = await request(`/api/workspace/assets${queryString ? `?${queryString}` : ""}`);
+    if (generation !== assetLoadGeneration) return;
+    assetTotal = Number(result.total_assets);
+    if (!Number.isSafeInteger(assetTotal) || assetTotal < 0) {
+      throw new Error("The Asset Library count could not be verified. Refresh to try again.");
+    }
+    if (assetPageOffset >= assetTotal && assetPageOffset > 0) {
+      assetPageOffset = Math.max(0, Math.floor((assetTotal - 1) / assetPageSize) * assetPageSize);
+      await loadAssetLibrary();
+      return;
+    }
     renderAssetLibrary(result.data || []);
-    assetStatus.textContent = `${result.data?.length || 0} assets`;
+    const start = assetTotal ? assetPageOffset + 1 : 0;
+    const end = assetPageOffset + (result.data || []).length;
+    const status = assetStatusFilter.value;
+    assetStatus.textContent = assetTotal
+      ? `Showing ${start}–${end} of ${assetTotal} ${status} assets`
+      : `No ${status} assets match your search.`;
+    const pagination = document.querySelector("#asset-library-pagination");
+    pagination.hidden = assetTotal <= assetPageSize;
+    document.querySelector("#asset-page-previous").disabled = assetPageOffset === 0;
+    document.querySelector("#asset-page-next").disabled = assetPageOffset + assetPageSize >= assetTotal;
+    document.querySelector("#asset-page-label").textContent =
+      `Page ${Math.floor(assetPageOffset / assetPageSize) + 1} of ${Math.max(1, Math.ceil(assetTotal / assetPageSize))}`;
   } catch (error) {
+    if (generation !== assetLoadGeneration) return;
     assetGrid.replaceChildren();
+    document.querySelector("#asset-library-pagination").hidden = true;
     assetStatus.textContent = error.message;
   }
 }
@@ -505,6 +554,11 @@ async function openAssetLibrary(target = null) {
   else assetTypeFilter.value = "";
   assetStatusFilter.value = "active";
   assetSearch.value = "";
+  assetPageOffset = 0;
+  assetUpload.hidden = !canUploadWorkspaceMedia;
+  document.querySelector("#asset-library-description").textContent = canManageWorkspaceMedia
+    ? "Search reusable newsroom images, videos, and audio. Edit source and licensing details or archive assets that should no longer be reused."
+    : "Your uploaded images, videos, and audio. Select an active file to reuse it in a story.";
   assetDialog.showModal();
   await loadAssetLibrary();
 }
@@ -559,6 +613,16 @@ function addMetric(label, value) {
 function renderMetrics(articles) {
   const metrics = document.querySelector("#workspace-metrics");
   metrics.replaceChildren();
+  if (workspaceRole === "reporter" && workspaceData.workflow_counts) {
+    const counts = workspaceData.workflow_counts;
+    [
+      ["Drafts", counts.draft],
+      ["In review", counts.in_review],
+      ["Changes requested", counts.changes_requested],
+      ["Published", counts.published]
+    ].forEach(([label, value]) => addMetric(label, Number.isSafeInteger(value) ? String(value) : "—"));
+    return;
+  }
   const counts = new Map();
   articles.forEach((article) => {
     const status = article.workflow_status || article.status || "draft";
@@ -567,8 +631,8 @@ function renderMetrics(articles) {
   const preferred = workspaceRole === "reporter"
     ? [["Drafts", "draft"], ["In review", "submitted"], ["Changes requested", "changes_requested"], ["Published", "published"]]
     : workspaceRole === "moderator"
-      ? [["New", "submitted"], ["In review", "moderator_review"], ["Sent to editor", "editor_review"], ["Returned", "changes_requested"]]
-      : [["Editor review", "editor_review"], ["Scheduled", "scheduled"], ["Published", "published"], ["Total visible", "total"]];
+      ? [["New (page)", "submitted"], ["In review (page)", "moderator_review"], ["Sent to editor (page)", "editor_review"], ["Returned (page)", "changes_requested"]]
+      : [["Editor review (page)", "editor_review"], ["Scheduled (page)", "scheduled"], ["Published (page)", "published"], ["Stories on page", "total"]];
   preferred.forEach(([label, status]) =>
     addMetric(label, status === "total" ? String(articles.length) : String(counts.get(status) || 0))
   );
@@ -608,8 +672,14 @@ async function loadNotifications() {
         });
       }
       if (notification.article_id) {
-        addAction(row, "View story", () => {
-          document.querySelector(`#story-${CSS.escape(String(notification.article_id))}`)?.scrollIntoView({ behavior: "smooth" });
+        addAction(row, "View story", async () => {
+          const loaded = await loadWorkspace({ storyId: Number(notification.article_id) });
+          const story = document.querySelector(`#story-${CSS.escape(String(notification.article_id))}`);
+          if (loaded && story) {
+            story.scrollIntoView({ behavior: "smooth" });
+          } else if (loaded) {
+            showMessage("This story is not available in your newsroom queue.");
+          }
         });
       }
       list.append(row);
@@ -718,6 +788,82 @@ function addAction(container, label, action, style = "") {
   container.append(button);
 }
 
+function askWorkflowInput(options) {
+  const choiceField = document.querySelector("#workflow-choice-field");
+  const noteField = document.querySelector("#workflow-note-field");
+  const dateField = document.querySelector("#workflow-date-field");
+  const confirmField = document.querySelector("#workflow-confirm-field");
+  const choice = document.querySelector("#workflow-choice");
+  const note = document.querySelector("#workflow-note");
+  const date = document.querySelector("#workflow-date");
+  const confirmation = document.querySelector("#workflow-confirm");
+  const error = document.querySelector("#workflow-dialog-error");
+
+  document.querySelector("#workflow-dialog-title").textContent = options.title;
+  document.querySelector("#workflow-dialog-description").textContent = options.description || "";
+  document.querySelector("#workflow-submit").textContent = options.submitLabel || "Continue";
+  choiceField.hidden = !options.choices;
+  noteField.hidden = !options.noteLabel;
+  dateField.hidden = !options.dateLabel;
+  confirmField.hidden = !options.confirmLabel;
+  choice.replaceChildren(new Option("Choose a decision", ""));
+  choice.required = Boolean(options.choices);
+  (options.choices || []).forEach((item) => choice.append(new Option(item.label, item.value)));
+  document.querySelector("#workflow-choice-label").textContent = options.choiceLabel || "Decision";
+  document.querySelector("#workflow-note-label").textContent = options.noteLabel || "Reason";
+  document.querySelector("#workflow-date-label").textContent = options.dateLabel || "Date and time";
+  document.querySelector("#workflow-confirm-label").textContent = options.confirmLabel || "";
+  note.value = "";
+  note.required = Boolean(options.noteRequired);
+  note.minLength = options.noteRequired ? 2 : 0;
+  date.value = "";
+  date.required = Boolean(options.dateLabel);
+  date.min = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  confirmation.checked = false;
+  confirmation.required = Boolean(options.confirmLabel);
+  error.hidden = true;
+  workflowDialogValue = null;
+  workflowDialog.showModal();
+  return new Promise((resolve) => {
+    workflowDialogResolve = resolve;
+  });
+}
+
+workflowForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const error = document.querySelector("#workflow-dialog-error");
+  if (!workflowForm.reportValidity()) return;
+  const noteControl = document.querySelector("#workflow-note");
+  if (!noteControl.closest("label").hidden && noteControl.required && noteControl.value.trim().length < 2) {
+    error.textContent = "Enter a reason with at least two non-space characters.";
+    error.hidden = false;
+    noteControl.focus();
+    return;
+  }
+  const dateValue = document.querySelector("#workflow-date").value;
+  if (dateValue && new Date(dateValue) <= new Date()) {
+    error.textContent = "Choose a future date and time.";
+    error.hidden = false;
+    return;
+  }
+  workflowDialogValue = {
+    choice: document.querySelector("#workflow-choice").value,
+    note: noteControl.value.trim(),
+    date: dateValue ? new Date(dateValue).toISOString() : null
+  };
+  workflowDialog.close();
+});
+
+workflowDialog.addEventListener("close", () => {
+  if (!workflowDialogResolve) return;
+  const resolve = workflowDialogResolve;
+  workflowDialogResolve = null;
+  resolve(workflowDialogValue);
+  workflowDialogValue = null;
+});
+
+document.querySelector("#workflow-cancel").addEventListener("click", () => workflowDialog.close());
+
 function allowedActions(article) {
   const status = article.workflow_status;
   if (workspaceRole === "reporter" && article.author_id === identity.id) {
@@ -771,31 +917,41 @@ function allowedActions(article) {
 }
 
 async function runTransition(article, action) {
-  const noteActions = ["request_changes", "reject", "reopen_rejected"];
-  const note = noteActions.includes(action)
-    ? window.prompt(action === "reject"
-      ? "Reason for rejecting this story"
-      : action === "reopen_rejected"
-        ? "Reason for returning this rejected story to review"
-        : "Changes requested from the reporter")
-    : "";
-  if (noteActions.includes(action) && (!note || note.trim().length < 2)) return;
-  let scheduledFor = null;
-  if (action === "schedule") {
-    const date = window.prompt("Schedule for (local date/time, e.g. 2026-10-24T09:00)");
-    if (!date) return;
-    const parsed = new Date(date);
-    if (Number.isNaN(parsed.getTime()) || parsed <= new Date()) {
-      showMessage("Choose a future publication date and time.");
-      return;
-    }
-    scheduledFor = parsed.toISOString();
+  if (action === "submit" && !workspaceData.categories?.some(
+    (category) => String(category.id) === String(article.category_id)
+  )) {
+    showMessage("Choose an active primary topic category before submitting this story.");
+    await openStoryDialog(article, { requireCategory: true });
+    if (storyDialog.open) storyForm.elements.category_id.focus();
+    return;
   }
+  const noteActions = ["request_changes", "reject", "reopen_rejected"];
+  const actionLabels = {
+    withdraw: "Withdraw this story?",
+    delete_withdrawn: "Archive this withdrawn story?",
+    reject: "Reject this story?",
+    publish: "Publish this story now?",
+    archive: "Archive this story?"
+  };
+  const input = await askWorkflowInput({
+    title: action === "schedule" ? "Schedule story" : actionLabels[action] || "Update story workflow",
+    description: action === "schedule"
+      ? "Choose the local date and time when the story should be published."
+      : "This workflow change will be recorded in the story history.",
+    submitLabel: action === "schedule" ? "Schedule story" : "Confirm",
+    noteLabel: noteActions.includes(action)
+      ? action === "reject" ? "Rejection reason" : "Editorial note for the reporter"
+      : "",
+    noteRequired: noteActions.includes(action),
+    dateLabel: action === "schedule" ? "Publish date and local time" : "",
+    confirmLabel: actionLabels[action] ? "I understand this action changes the story's workflow status." : ""
+  });
+  if (!input) return;
   try {
     await request(`/api/workspace/articles/${article.id}/transition`, "POST", {
       action,
-      note: note || "",
-      scheduled_for: scheduledFor
+      note: input.note,
+      scheduled_for: input.date
     });
     showMessage("Story workflow updated.", true);
     await loadWorkspace();
@@ -805,16 +961,19 @@ async function runTransition(article, action) {
 }
 
 async function runOpinionReview(article, decision) {
-  const note = decision === "approve"
-    ? ""
-    : window.prompt(decision === "reject"
-      ? "Reason for rejecting this opinion"
-      : "Changes requested for this opinion");
-  if (decision !== "approve" && (!note || note.trim().length < 2)) return;
+  const input = await askWorkflowInput({
+    title: decision === "approve" ? "Approve opinion" : decision === "reject" ? "Reject opinion" : "Request opinion revisions",
+    description: "The decision and any note will be recorded in the story history.",
+    submitLabel: decision === "approve" ? "Approve opinion" : decision === "reject" ? "Reject opinion" : "Request revisions",
+    noteLabel: decision === "approve" ? "" : decision === "reject" ? "Rejection reason" : "Requested revisions",
+    noteRequired: decision !== "approve",
+    confirmLabel: decision === "approve" ? "I have completed the required opinion review." : ""
+  });
+  if (!input) return;
   try {
     await request(`/api/workspace/articles/${article.id}/opinion-review`, "POST", {
       decision,
-      note: note || ""
+      note: input.note
     });
     showMessage(
       decision === "approve"
@@ -874,29 +1033,16 @@ async function loadHistory(article, details) {
 
 function renderQueue(articles) {
   queue.replaceChildren();
-  const searchTerm = document.querySelector("#workspace-search").value.trim().toLocaleLowerCase();
-  const statusFilter = document.querySelector("#workspace-status-filter").value;
-  const filteredArticles = articles.filter((article) => {
-    const status = article.workflow_status || article.status || "draft";
-    if (statusFilter && status !== statusFilter) return false;
-    if (!searchTerm) return true;
-    const searchableText = [
-      article.title,
-      article.excerpt,
-      article.content,
-      article.author?.full_name,
-      article.category?.name,
-      article.reporting_location?.name,
-      statusName(status)
-    ].filter(Boolean).join(" ").toLocaleLowerCase();
-    return searchableText.includes(searchTerm);
-  });
+  const filteredArticles = articles;
   const count = document.querySelector("#workspace-story-count");
-  count.textContent = filteredArticles.length === articles.length
-    ? `${articles.length} ${articles.length === 1 ? "story" : "stories"}`
-    : `${filteredArticles.length} of ${articles.length} stories`;
+  const total = Number(workspaceData.total_articles || articles.length);
+  const start = articles.length ? Number(workspaceData.page_offset || 0) + 1 : 0;
+  const end = Number(workspaceData.page_offset || 0) + articles.length;
+  const hasFilters = Boolean(workspaceData.search_term || workspaceData.status_filter);
+  count.textContent = hasFilters
+    ? `${start}–${end} of ${total} matching stories`
+    : `${start}–${end} of ${total} stories`;
   if (!filteredArticles.length) {
-    const hasFilters = searchTerm || statusFilter;
     queue.append(makeElement(
       "p",
       "workspace-empty",
@@ -961,7 +1107,7 @@ function renderQueue(articles) {
       }
       card.append(mediaLinks);
     }
-    card.append(makeElement("p", "workspace-story-summary", article.excerpt || String(article.content || "").slice(0, 240)));
+    card.append(makeElement("p", "workspace-story-summary", article.excerpt || "No summary provided."));
     const meta = makeElement("p", "workspace-story-meta");
     meta.append(
       makeElement("span", "", `By ${article.author?.full_name || "Newsroom staff"}`),
@@ -972,11 +1118,16 @@ function renderQueue(articles) {
     );
     card.append(meta);
     if (article.reporting_sources || article.reporting_evidence || article.contact_status) {
-      card.append(makeElement(
-        "p",
-        "workspace-story-summary",
-        `Private reporting checklist · Sources: ${article.reporting_sources || "—"} · Evidence: ${article.reporting_evidence || "—"} · Response: ${article.contact_status || "—"}${article.contact_notes ? ` · Notes: ${article.contact_notes}` : ""}`
-      ));
+      const privateNotes = makeElement("details", "workspace-history");
+      privateNotes.append(
+        makeElement("summary", "", "Private reporting checklist"),
+        makeElement(
+          "p",
+          "workspace-story-summary",
+          `Sources: ${article.reporting_sources || "—"} · Evidence: ${article.reporting_evidence || "—"} · Response: ${article.contact_status || "—"}${article.contact_notes ? ` · Notes: ${article.contact_notes}` : ""}`
+        )
+      );
+      card.append(privateNotes);
     }
     if (article.author_disclosure) {
       card.append(makeElement("p", "workspace-story-summary", `Disclosure: ${article.author_disclosure}`));
@@ -1015,12 +1166,42 @@ function renderQueue(articles) {
   });
 }
 
-function updateStatusFilter(articles) {
+function renderPagination() {
+  const pagination = document.querySelector("#workspace-pagination");
+  const total = Number(workspaceData.total_articles || 0);
+  const pageCount = Math.ceil(total / workspacePageSize);
+  const isFocused = Boolean(workspaceData.focused_article);
+  const previous = document.querySelector("#workspace-page-previous");
+  const next = document.querySelector("#workspace-page-next");
+  const returnButton = document.querySelector("#workspace-return-to-queue");
+  pagination.hidden = !isFocused && pageCount <= 1;
+  previous.hidden = isFocused;
+  next.hidden = isFocused;
+  returnButton.hidden = !isFocused;
+  previous.disabled = workspacePageOffset === 0;
+  next.disabled = workspacePageOffset + workspacePageSize >= total;
+  const isFiltered = Boolean(workspaceData.search_term || workspaceData.status_filter);
+  document.querySelector("#workspace-page-label").textContent = isFocused
+    ? "Opened from newsroom update"
+    : `Page ${Math.floor(workspacePageOffset / workspacePageSize) + 1} of ${Math.max(1, pageCount)} · ${total}${isFiltered ? " matching" : ""} stories`;
+}
+
+function renderWorkspaceLoadError(error, retry) {
+  const message = makeElement("p", "workspace-empty", error.message);
+  const retryButton = makeElement("button", "workspace-button secondary", "Try again");
+  retryButton.type = "button";
+  retryButton.addEventListener("click", retry);
+  queue.replaceChildren(message, retryButton);
+}
+
+function updateStatusFilter() {
   const filter = document.querySelector("#workspace-status-filter");
   const selected = filter.value;
-  const statuses = [...new Set(articles.map((article) =>
-    article.workflow_status || article.status || "draft"
-  ))].sort();
+  const statuses = workspaceRole === "reporter"
+    ? ["draft", "submitted", "moderator_review", "editor_review", "changes_requested", "rejected", "withdrawn", "published", "archived"]
+    : workspaceRole === "moderator"
+      ? ["submitted", "moderator_review"]
+      : ["draft", "submitted", "moderator_review", "editor_review", "changes_requested", "rejected", "withdrawn", "scheduled", "published", "archived"];
   filter.replaceChildren(new Option("All statuses", ""));
   statuses.forEach((status) => filter.append(new Option(statusName(status), status)));
   filter.value = statuses.includes(selected) ? selected : "";
@@ -1142,7 +1323,16 @@ function slugFromTitle(title) {
     .replace(/^-|-$/g, "");
 }
 
-function openStoryDialog(article = null) {
+async function openStoryDialog(article = null, options = {}) {
+  if (article) {
+    try {
+      const result = await request(`/api/workspace/articles/${article.id}`);
+      article = result.data;
+    } catch (error) {
+      showMessage(error.message);
+      return;
+    }
+  }
   editingArticle = article;
   clearThumbnailCandidates();
   mediaStatus.hidden = true;
@@ -1154,6 +1344,9 @@ function openStoryDialog(article = null) {
   document.querySelector("#story-dialog-help").textContent = article
     ? "A snapshot of the previous story version is saved to history when you save."
     : "Save a private draft. It will not appear in public news until editorial approval.";
+  document.querySelector("#story-save").textContent = article ? "Save changes" : "Save draft";
+  storyForm.elements.category_id.required = Boolean(options.requireCategory);
+  document.querySelector("#category-required-help").hidden = !options.requireCategory;
   document.querySelector("#change-reason-field").hidden = workspaceRole !== "admin" && workspaceRole !== "super_admin";
   populateCategories(workspaceData.categories, article?.category_id);
   populateArticleTypes(workspaceData.articleTypes || [], article?.content_type || "news");
@@ -1181,6 +1374,7 @@ function openStoryDialog(article = null) {
   }
   updateTypeGuidance();
   updateBreakingFields();
+  storyHasUnsavedChanges = false;
   storyDialog.showModal();
 }
 
@@ -1195,6 +1389,17 @@ storyForm.elements.slug.addEventListener("input", () => {
 });
 storyForm.elements.content_type.addEventListener("change", updateTypeGuidance);
 storyForm.elements.content.addEventListener("input", updateTypeGuidance);
+storyForm.elements.category_id.addEventListener("change", () => {
+  const categoryHelp = document.querySelector("#category-required-help");
+  categoryHelp.hidden = !storyForm.elements.category_id.required
+    || Boolean(storyForm.elements.category_id.value);
+});
+storyForm.addEventListener("input", () => {
+  if (storyDialog.open) storyHasUnsavedChanges = true;
+});
+storyForm.addEventListener("change", () => {
+  if (storyDialog.open) storyHasUnsavedChanges = true;
+});
 storyForm.elements.thumbnail_alt_text.addEventListener("input", () => {
   if (!thumbnailPreview.hidden) {
     thumbnailPreviewImage.alt = storyForm.elements.thumbnail_alt_text.value;
@@ -1208,10 +1413,28 @@ document.querySelectorAll(".asset-picker-button").forEach((button) => {
 document.querySelector("#asset-library-close").addEventListener("click", () => assetDialog.close());
 assetSearch.addEventListener("input", () => {
   window.clearTimeout(assetSearchTimer);
-  assetSearchTimer = window.setTimeout(() => void loadAssetLibrary(), 250);
+  assetSearchTimer = window.setTimeout(() => {
+    assetPageOffset = 0;
+    void loadAssetLibrary();
+  }, 250);
 });
-assetTypeFilter.addEventListener("change", () => void loadAssetLibrary());
-assetStatusFilter.addEventListener("change", () => void loadAssetLibrary());
+assetTypeFilter.addEventListener("change", () => {
+  assetPageOffset = 0;
+  void loadAssetLibrary();
+});
+assetStatusFilter.addEventListener("change", () => {
+  assetPageOffset = 0;
+  void loadAssetLibrary();
+});
+document.querySelector("#asset-page-previous").addEventListener("click", () => {
+  assetPageOffset = Math.max(0, assetPageOffset - assetPageSize);
+  void loadAssetLibrary();
+});
+document.querySelector("#asset-page-next").addEventListener("click", () => {
+  if (assetPageOffset + assetPageSize >= assetTotal) return;
+  assetPageOffset += assetPageSize;
+  void loadAssetLibrary();
+});
 assetUpload.addEventListener("change", async () => {
   const file = assetUpload.files?.[0];
   if (!file) return;
@@ -1258,6 +1481,7 @@ assetUpload.addEventListener("change", async () => {
       }
     }
     assetUpload.value = "";
+    assetPageOffset = 0;
     await loadAssetLibrary();
     if (asset.asset_type === "video") {
       assetStatus.textContent = candidateError
@@ -1276,7 +1500,26 @@ assetUpload.addEventListener("change", async () => {
 });
 storyForm.elements.news_priority.addEventListener("change", updateBreakingFields);
 storyForm.elements.news_priority.dispatchEvent(new Event("change"));
-document.querySelector("#story-cancel").addEventListener("click", () => storyDialog.close());
+async function closeStoryDialogIfSafe() {
+  if (storyHasUnsavedChanges) {
+    const confirmation = await askWorkflowInput({
+      title: "Discard unsaved story changes?",
+      description: "Your edits will be lost if you close the editor.",
+      submitLabel: "Discard changes",
+      confirmLabel: "I understand these unsaved changes will be discarded."
+    });
+    if (!confirmation) return;
+  }
+  storyHasUnsavedChanges = false;
+  storyDialog.close();
+}
+
+document.querySelector("#story-cancel").addEventListener("click", () => void closeStoryDialogIfSafe());
+storyDialog.addEventListener("cancel", (event) => {
+  if (!storyHasUnsavedChanges) return;
+  event.preventDefault();
+  void closeStoryDialogIfSafe();
+});
 async function discardUnattachedUploads() {
   const paths = [...uploadedMediaPaths];
   uploadedMediaPaths.clear();
@@ -1290,18 +1533,26 @@ async function discardUnattachedUploads() {
 }
 
 async function reviewBreakingRequest(article) {
-  const approve = window.confirm("Approve this Breaking label for the next 6 hours?\nChoose Cancel to reject it with a reason.");
-  const reviewNote = approve
-    ? window.prompt("Reason for approving this Breaking request")
-    : window.prompt("Reason for rejecting this Breaking request");
-  if (!reviewNote || reviewNote.trim().length < 2) return;
+  const input = await askWorkflowInput({
+    title: "Review Breaking request",
+    description: "An approved label is valid for six hours. Record the reason for either decision.",
+    submitLabel: "Save decision",
+    choiceLabel: "Decision",
+    choices: [
+      { label: "Approve for six hours", value: "approve" },
+      { label: "Reject request", value: "reject" }
+    ],
+    noteLabel: "Review reason",
+    noteRequired: true
+  });
+  if (!input) return;
   try {
     await request(`/api/workspace/articles/${article.id}/breaking-review`, "POST", {
-      approve,
+      approve: input.choice === "approve",
       validity_hours: 6,
-      review_note: reviewNote || ""
+      review_note: input.note
     });
-    showMessage(approve ? "Breaking label approved for six hours." : "Breaking request rejected.", true);
+    showMessage(input.choice === "approve" ? "Breaking label approved for six hours." : "Breaking request rejected.", true);
     await loadWorkspace();
   } catch (error) {
     showMessage(error.message);
@@ -1309,6 +1560,7 @@ async function reviewBreakingRequest(article) {
 }
 
 storyDialog.addEventListener("close", () => {
+  storyHasUnsavedChanges = false;
   clearThumbnailCandidates();
   mediaFile.value = "";
   mediaStatus.hidden = true;
@@ -1437,6 +1689,7 @@ storyForm.addEventListener("submit", async (event) => {
       }
     });
     storyDialog.close();
+    storyHasUnsavedChanges = false;
     showMessage(editingArticle ? "Story saved and previous version retained." : "Draft created.", true);
     await loadWorkspace();
   } catch (error) {
@@ -1447,20 +1700,53 @@ storyForm.addEventListener("submit", async (event) => {
   }
 });
 
-async function loadWorkspace() {
+function updateCreateStoryAvailability() {
+  const createButton = document.querySelector("#workspace-create");
+  const createHelp = document.querySelector("#workspace-create-help");
+  const needsCoverage = ["reporter", "editor"].includes(workspaceRole)
+    && !(workspaceData.locations || []).length;
+  createButton.disabled = needsCoverage;
+  createHelp.hidden = !needsCoverage;
+  createHelp.textContent = needsCoverage
+    ? "An active reporting location is required. Ask an administrator to assign your coverage."
+    : "";
+}
+
+async function loadWorkspace(options = {}) {
+  const generation = ++workspaceLoadGeneration;
+  let loadSucceeded = false;
   queue.replaceChildren(makeElement("p", "workspace-loading", "Loading newsroom stories…"));
+  document.querySelector("#workspace-page-previous").disabled = true;
+  document.querySelector("#workspace-page-next").disabled = true;
   const notificationRequest = loadNotifications();
   const territoryRequest = loadTerritoryDashboard();
   try {
-    const result = await request("/api/workspace/articles");
-    workspaceData = result.data || { articles: [], categories: [], locations: [] };
-    document.querySelector("#workspace-assets-nav").hidden = !workspaceData.canManageMedia;
-    document.querySelectorAll(".asset-picker-button").forEach((button) => {
-      button.hidden = !workspaceData.canManageMedia;
+    const query = new URLSearchParams({
+      limit: String(workspacePageSize),
+      offset: String(workspacePageOffset),
+      q: document.querySelector("#workspace-search").value,
+      status: document.querySelector("#workspace-status-filter").value
     });
-    updateStatusFilter(workspaceData.articles || []);
+    if (Number.isSafeInteger(options.storyId) && options.storyId > 0) {
+      query.set("story_id", String(options.storyId));
+    }
+    const result = await request(`/api/workspace/articles?${query}`);
+    if (generation !== workspaceLoadGeneration) return false;
+    workspaceData = result.data || { articles: [], categories: [], locations: [] };
+    canManageWorkspaceMedia = Boolean(workspaceData.canManageMedia);
+    canUploadWorkspaceMedia = Boolean(workspaceData.canUploadMedia);
+    document.querySelector("#workspace-assets-nav").hidden =
+      !canManageWorkspaceMedia && !canUploadWorkspaceMedia;
+    document.querySelectorAll(".asset-picker-button").forEach((button) => {
+      button.hidden = !canManageWorkspaceMedia && !canUploadWorkspaceMedia;
+    });
+    assetUpload.closest("label").hidden = !canUploadWorkspaceMedia;
+    updateStatusFilter();
+    workspaceData.focused_article = Boolean(result.data?.focused_article);
     renderQueue(workspaceData.articles || []);
     renderMetrics(workspaceData.articles || []);
+    renderPagination();
+    updateCreateStoryAvailability();
     const coveragePanel = document.querySelector("#workspace-coverage");
     const coverageList = document.querySelector("#workspace-coverage-list");
     coverageList.replaceChildren();
@@ -1477,10 +1763,18 @@ async function loadWorkspace() {
         coverageList.append(makeElement("p", "workspace-empty", "No active coverage is assigned. Ask an administrator to assign the correct locations."));
       }
     }
+    loadSucceeded = true;
   } catch (error) {
-    queue.replaceChildren(makeElement("p", "workspace-empty", error.message));
+    if (generation !== workspaceLoadGeneration) return false;
+    workspaceData = { articles: [], categories: [], locations: [] };
+    document.querySelector("#workspace-metrics").replaceChildren();
+    document.querySelector("#workspace-story-count").textContent = "";
+    document.querySelector("#workspace-pagination").hidden = true;
+    updateCreateStoryAvailability();
+    renderWorkspaceLoadError(error, () => void loadWorkspace());
   }
   await Promise.all([notificationRequest, territoryRequest]);
+  return generation === workspaceLoadGeneration && loadSucceeded;
 }
 
 async function initializeWorkspace() {
@@ -1501,35 +1795,62 @@ async function initializeWorkspace() {
       backLink.href = "/admin/dashboard";
       backLink.textContent = "← Back to Admin Dashboard";
     }
+    if (workspaceRole === "reporter") {
+      document.querySelector("#workspace-reporter-hub").hidden = false;
+      document.querySelector("#workspace-reporter-hub-mobile").hidden = false;
+    }
     document.querySelector("#workspace-eyebrow").textContent = copy.eyebrow;
     document.querySelector("#workspace-heading").textContent = copy.heading;
     document.querySelector("#workspace-description").textContent = copy.description;
     document.querySelector("#queue-heading").textContent = copy.queue;
     document.querySelector("#queue-description").textContent = copy.queueDescription;
     document.querySelector("#workspace-create").hidden = !["reporter", "editor"].includes(workspaceRole);
+    updateCreateStoryAvailability();
     await loadWorkspace();
     if (new URLSearchParams(window.location.search).get("open") === "assets"
-        && workspaceData.canManageMedia) {
+        && (workspaceData.canManageMedia || workspaceData.canUploadMedia)) {
       await openAssetLibrary();
     }
   } catch (error) {
-    queue.replaceChildren(makeElement("p", "workspace-empty", error.message));
+    renderWorkspaceLoadError(error, () => void initializeWorkspace());
   }
 }
 
 document.querySelector("#workspace-refresh").addEventListener("click", () => void loadWorkspace());
+document.querySelector("#workspace-page-previous").addEventListener("click", () => {
+  workspacePageOffset = Math.max(0, workspacePageOffset - workspacePageSize);
+  void loadWorkspace();
+});
+document.querySelector("#workspace-page-next").addEventListener("click", () => {
+  const total = Number(workspaceData.total_articles || 0);
+  if (workspacePageOffset + workspacePageSize >= total) return;
+  workspacePageOffset += workspacePageSize;
+  void loadWorkspace();
+});
+document.querySelector("#workspace-return-to-queue").addEventListener("click", () => void loadWorkspace());
 document.querySelector("#workspace-search").addEventListener("input", () => {
-  renderQueue(workspaceData.articles || []);
+  window.clearTimeout(storySearchTimer);
+  storySearchTimer = window.setTimeout(() => {
+    workspacePageOffset = 0;
+    void loadWorkspace();
+  }, 250);
 });
 document.querySelector("#workspace-status-filter").addEventListener("change", () => {
-  renderQueue(workspaceData.articles || []);
+  workspacePageOffset = 0;
+  void loadWorkspace();
 });
-document.querySelectorAll(".workspace-nav-link").forEach((link) => {
-  link.addEventListener("click", () => {
-    document.querySelectorAll(".workspace-nav-link").forEach((item) => item.classList.remove("active"));
-    link.classList.add("active");
+function syncWorkspaceNavigation() {
+  const currentHash = window.location.hash || "#overview";
+  document.querySelectorAll(".workspace-nav-link[href^='#']").forEach((link) => {
+    const isCurrent = link.hash === currentHash;
+    link.classList.toggle("active", isCurrent);
+    if (isCurrent) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   });
-});
+}
+
+window.addEventListener("hashchange", syncWorkspaceNavigation);
+syncWorkspaceNavigation();
 document.querySelector("#workspace-sign-out").addEventListener("click", async () => {
   try {
     const response = await fetch("/api/workspace/session", { method: "DELETE" });

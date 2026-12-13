@@ -6,6 +6,7 @@ const test = require("node:test");
 const read = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
 const migration = read("../supabase/migrations/0120_reporter_credential_integrity.sql");
 const mobileCorrectionMigration = read("../supabase/migrations/0125_reporter_mobile_correction_before_otp.sql");
+const optionalReporterOtpMigration = read("../supabase/migrations/0128_reporter_otp_optional_for_credentials.sql");
 const server = read("../src/server.js");
 const reporter = read("../public/reporter.js");
 const admin = read("../public/admin-dashboard.js");
@@ -48,9 +49,32 @@ test("reporter credentials require verified organization identity and complete i
   assert.match(admin, /organizationProfile\?\.is_verified/);
 });
 
+test("SMS OTP is optional for Reporter credential issue, acknowledgement, and public status", () => {
+  const issueFunction = optionalReporterOtpMigration.match(
+    /create or replace function public\.chowk_admin_issue_credential[\s\S]*?\n\$\$;/
+  )?.[0];
+  const acknowledgementFunction = optionalReporterOtpMigration.match(
+    /create or replace function public\.chowk_reporter_acknowledge_credential[\s\S]*?\n\$\$;/
+  )?.[0];
+  const verificationFunction = optionalReporterOtpMigration.match(
+    /create or replace function public\.chowk_verify_staff_credential[\s\S]*?\n\$\$;/
+  )?.[0];
+  assert.ok(issueFunction);
+  assert.ok(acknowledgementFunction);
+  assert.ok(verificationFunction);
+  assert.match(issueFunction, /chowk_reporter_staff_role_agreement_is_accepted/);
+  assert.doesNotMatch(issueFunction, /chowk_reporter_mobile_is_verified/);
+  assert.match(acknowledgementFunction, /chowk_reporter_staff_role_agreement_is_accepted/);
+  assert.doesNotMatch(acknowledgementFunction, /chowk_reporter_mobile_is_verified/);
+  assert.match(acknowledgementFunction, /staff_role_assignments/);
+  assert.doesNotMatch(verificationFunction, /chowk_reporter_mobile_is_verified/);
+  assert.doesNotMatch(server, /must verify the application mobile number by SMS OTP before credentials can be issued/);
+  assert.match(reporter, /panel\.open = reporterOtpSentFor === String\(application\.id\)/);
+});
+
 test("public credential status follows current reporter access and does not expose emergency details", () => {
-  assert.match(migration, /chowk_user_has_active_reporter_assignment/);
-  assert.match(migration, /chowk_reporter_mobile_is_verified/);
+  assert.match(optionalReporterOtpMigration, /chowk_user_has_active_reporter_assignment/);
+  assert.doesNotMatch(optionalReporterOtpMigration, /chowk_reporter_mobile_is_verified/);
   assert.match(migration, /authority\.scope_snapshot->>'rto_code'/);
   assert.match(migration, /chowk_validate_reporter_authority_activation/);
   assert.match(server, /new URL\("\/credential", publicAppOrigin\(request\)\)/);

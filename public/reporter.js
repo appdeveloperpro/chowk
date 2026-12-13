@@ -141,7 +141,7 @@ function setReporterIntro(application, reporter, activeAccess) {
   } else if (application || reporter) {
     eyebrow.textContent = "NEWSROOM · REPORTER DESK";
     heading.textContent = "Your reporter application";
-    copy.textContent = "Track review progress, complete requested updates, accept required agreements, verify your mobile number and acknowledge your authority letter.";
+    copy.textContent = "Track review progress, complete requested updates, accept the current Reporter job agreement and acknowledge your authority letter. SMS mobile verification is optional.";
   }
 }
 
@@ -2192,8 +2192,9 @@ function startReporterOtpCooldown(sendButton) {
 
 function renderReporterMobileOtp(application) {
   if (!["approved", "active"].includes(application.status)) return;
-  const panel = element("section", "reporter-onboarding-step");
-  panel.append(element("h3", "", "Mobile number · SMS OTP"));
+  const panel = element("details", "reporter-onboarding-step");
+  panel.open = reporterOtpSentFor === String(application.id);
+  panel.append(element("summary", "reporter-onboarding-summary", "Optional mobile verification"));
   const digits = String(application.private_details?.mobile_number || "").replace(/\D/g, "");
   const mobileHint = digits.length >= 4 ? `+91 ••••••${digits.slice(-4)}` : "your application mobile number";
   const agreementAccepted = reporterJobAgreement?.accepted === true;
@@ -2210,7 +2211,7 @@ function renderReporterMobileOtp(application) {
     panel.append(element(
       "p",
       "reporter-card-copy",
-      `Verify ${mobileHint} by SMS OTP. This number does not need to match a previously registered account phone or an administrator-confirmed number. Administrator confirmation alone does not activate this requirement. Resending is limited to once every 60 seconds.`
+      `SMS verification is optional. You can receive your Reporter ID card and authority letter without it. If you choose to verify ${mobileHint}, it does not need to match a previously registered account phone. Resending is limited to once every 60 seconds.`
     ));
     const send = element(
       "button",
@@ -2304,9 +2305,14 @@ function renderReporterMobileOtp(application) {
 function renderReporterJobAgreement(application) {
   if (!["approved", "active"].includes(application.status)) return;
   const agreement = reporterJobAgreement;
-  const panel = element("section", "reporter-onboarding-step");
+  const panel = element("details", "reporter-onboarding-step");
+  panel.open = agreement?.accepted !== true;
+  panel.append(element(
+    "summary",
+    "reporter-onboarding-summary",
+    agreement?.accepted ? "Reporter job agreement · Accepted" : "Review and accept Reporter job agreement"
+  ));
   if (!agreement) {
-    panel.append(element("h3", "", "Reporter job agreement"));
     const agreementUnavailable = reporterJobAgreementError === "No Reporter job agreement is published yet.";
     const accessNote = identity?.role === "subscriber"
       ? "Your account remains a subscriber until onboarding is complete."
@@ -2330,9 +2336,6 @@ function renderReporterJobAgreement(application) {
     applicationPanel.append(panel);
     return;
   }
-  panel.append(element("h3", "", application.status === "active"
-    ? "Reporter job agreement"
-    : "Step 1 · Reporter job agreement"));
   panel.append(element("p", "reporter-card-copy", `Review the exact personalized agreement, version ${agreement.version}.`));
   panel.append(element(
     "p",
@@ -2528,24 +2531,23 @@ function renderStatus() {
             : ["approved", "active"].includes(application.status) ? "Your action" : "After approval"
       },
       {
-        label: "Mobile OTP",
+        label: "Optional mobile check",
         state: isRejected ? "not-applicable"
           : mobileVerified ? "complete"
-            : ["approved", "active"].includes(application.status) ? "current" : "waiting",
+            : "not-applicable",
         detail: isRejected ? "Not applicable"
-          : mobileVerified ? "Verified"
-            : ["approved", "active"].includes(application.status) ? "Your action" : "After approval"
+          : mobileVerified ? "Verified · optional" : "Optional"
       },
       {
         label: "Authority letter",
         state: isRejected ? "not-applicable"
           : activeAuthority ? "complete"
-            : application.status === "approved" && acceptedCurrentJobAgreement && mobileVerified
+            : application.status === "approved" && acceptedCurrentJobAgreement
               ? "current"
               : application.status === "active" ? "current" : "waiting",
         detail: isRejected ? "Not applicable"
           : activeAuthority ? "Valid"
-            : application.status === "approved" && acceptedCurrentJobAgreement && mobileVerified
+            : application.status === "approved" && acceptedCurrentJobAgreement
               ? "Admin issues letter"
               : application.status === "active" ? "Check validity" : "After onboarding"
       },
@@ -2560,13 +2562,16 @@ function renderStatus() {
               : ["approved", "active"].includes(application.status) ? "Complete onboarding checks" : "After onboarding"
       }
     ];
+    const progress = element("details", "reporter-progress-details");
+    progress.append(element("summary", "", "View application and onboarding progress"));
     const timeline = element("ol", "reporter-timeline");
     stages.forEach(({ label, state, detail }) => {
       const item = element("li", `is-${state}`, label);
       item.append(element("span", "", detail));
       timeline.append(item);
     });
-    statusPanel.append(timeline);
+    progress.append(timeline);
+    statusPanel.append(progress);
     renderReporterMobileOtp(application);
     const statusLabel = {
       pending: "Under review",
@@ -2680,8 +2685,8 @@ function renderStatus() {
         "p",
         "reporter-next-step",
         identity?.role === "subscriber"
-          ? "Your account remains a subscriber until you accept the current Reporter job agreement, verify your application mobile by SMS OTP, and acknowledge a valid authority letter issued for your assigned area."
-          : "Your application is approved. Reporter access requires the current Reporter job agreement, SMS OTP verification of your application mobile, and acknowledgement of a valid authority letter."
+          ? "Your account remains a subscriber until you accept the current Reporter job agreement and acknowledge a valid authority letter issued for your assigned area. SMS OTP verification is optional."
+          : "Your application is approved. Reporter access requires the current Reporter job agreement and acknowledgement of a valid authority letter. SMS OTP verification is optional."
       ));
     } else if (application.status === "active") {
       statusPanel.append(element(
@@ -2689,9 +2694,7 @@ function renderStatus() {
         hasReporterAccess ? "reporter-next-step success" : "reporter-next-step",
         hasReporterAccess
           ? "Your valid authority letter is acknowledged and reporter access is active."
-          : !mobileVerified
-            ? "Reporter access is blocked until you verify the current application mobile number by SMS OTP."
-            : activeAuthority
+          : activeAuthority
               ? "Your reporter onboarding is incomplete. Contact an administrator to review your access."
               : "No currently valid acknowledged authority letter was found. Contact an administrator to review your credential."
       ));
@@ -2794,7 +2797,6 @@ function renderCredentials() {
           )
       );
       const reporterPrerequisites = reporterJobAgreement?.accepted === true
-        && reporterData.mobile_otp_verified === true
         && reporterCode
         && reporterCode === credentialReporterCode
         && assignmentMatches;
@@ -2864,7 +2866,7 @@ function renderCredentials() {
       actions.append(print);
     }
     if (credential.credential_type === "authority_letter" && displayStatus === "pending_acceptance") {
-      if (reporterJobAgreement?.accepted && reporterData.mobile_otp_verified === true) {
+      if (reporterJobAgreement?.accepted) {
         const form = element("form", "reporter-credential-actions");
         const typedName = addField(form, "Type your account name to acknowledge", "typed_name", "text", "", true);
         typedName.autocomplete = "name";
@@ -2891,7 +2893,7 @@ function renderCredentials() {
         card.append(element(
           "p",
           "reporter-card-copy",
-          "Accept the current Reporter job agreement and verify your application mobile by SMS OTP before acknowledging this authority letter."
+          "Accept the current Reporter job agreement before acknowledging this authority letter. SMS OTP verification is optional."
         ));
       }
     }

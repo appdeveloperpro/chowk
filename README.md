@@ -729,6 +729,11 @@ reuse only media they uploaded themselves. Media-management permissions remain
 required to browse or modify the shared newsroom library. Apply it after the
 earlier migrations and before deploying the matching workspace code.
 
+Migration `0128_reporter_otp_optional_for_credentials.sql` makes application
+mobile SMS OTP optional for Reporter credential issuance and access activation.
+Acceptance of the current Reporter job agreement and the existing assignment,
+organization, and credential checks remain required.
+
 ## Automated database migrations
 
 The `Supabase migrations` workflow previews pending changes when manually

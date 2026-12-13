@@ -13,6 +13,7 @@ const organizationMigration = read("supabase/migrations/0121_reporter_agreement_
 const workflowTestingMigration = read("supabase/migrations/0116_reporter_agreement_workflow_testing.sql");
 const agreementManagementMigration = read("supabase/migrations/0117_superadmin_manage_published_staff_agreements.sql");
 const reporterWorkflowMigration = read("supabase/migrations/0118_reporter_agreement_delivery_and_access.sql");
+const reporterOtpOptionalMigration = read("supabase/migrations/0128_reporter_otp_optional_for_credentials.sql");
 const reporterDashboard = read("public/reporter.js");
 const reporterCss = read("public/reporter.css");
 const adminCss = read("public/admin.css");
@@ -287,21 +288,21 @@ test("current Reporter agreement is assigned, notified, and accepted per reporte
   assert.match(reporterWorkflowMigration, /not public\.chowk_reporter_staff_role_agreement_is_accepted\(application\.user_id\)/);
 });
 
-test("Reporter newsroom access requires current agreement, OTP-verified mobile, and a valid acknowledged letter", () => {
-  const accessCheck = reporterWorkflowMigration.match(
+test("Reporter newsroom access requires current agreement and a valid acknowledged letter, not OTP", () => {
+  const accessCheck = reporterOtpOptionalMigration.match(
     /create or replace function public\.chowk_user_has_active_reporter_assignment[\s\S]*?\n\$\$;/
   )?.[0];
   assert.ok(accessCheck, "Reporter access helper should be replaced");
   assert.match(accessCheck, /chowk_reporter_staff_role_agreement_is_accepted/);
-  assert.match(accessCheck, /chowk_reporter_mobile_is_verified/);
-  assert.match(accessCheck, /credential\.acknowledged_at is not null/);
-  assert.match(accessCheck, /credential\.valid_from <= current_date/);
-  assert.match(accessCheck, /credential\.valid_until >= current_date/);
+  assert.doesNotMatch(accessCheck, /chowk_reporter_mobile_is_verified/);
+  assert.match(accessCheck, /authority\.acknowledged_at is not null/);
+  assert.match(accessCheck, /authority\.valid_from <= current_date/);
+  assert.match(accessCheck, /authority\.valid_until >= current_date/);
   assert.match(reporterDashboard, /reporterData\.active_reporter_access === true/);
   assert.match(reporterDashboard, /credential\.acknowledged_at/);
   assert.match(reporterDashboard, /\["approved", "active"\]\.includes\(application\.status\) \? "current"/);
   assert.match(server, /rpc\/chowk_user_has_active_reporter_access/);
-  assert.match(server, /chowk_reporter_mobile_otp_is_verified/);
+  assert.match(reporterDashboard, /SMS OTP verification is optional/);
 });
 
 test("credential printing uses stored identity and organization snapshots", () => {

@@ -1091,7 +1091,7 @@ async function loadWorkflowPage(page, tabKey = activeWorkflowTabs[page]) {
     applications: "Review reporter applications and newsroom role invitations in one queue.",
     directory: "Browse reporters and newsroom staff by their assigned newsroom role.",
     agreements: "Manage Reporter and newsroom role agreements, wording, and acceptance records.",
-    credentials: "Issue credentials after current agreement acceptance and applicant SMS OTP verification; manage cleanup retries."
+    credentials: "Issue credentials after current Reporter job agreement acceptance; manage cleanup retries."
   }[page]);
   renderWorkflowTabs(root, page, tabKey);
   if (page === "agreements") renderAgreementModeTabs(root);
@@ -1181,7 +1181,7 @@ async function loadWorkflowPage(page, tabKey = activeWorkflowTabs[page]) {
       root.append(makeElement(
         "p",
         "admin-workflow-scope-note",
-        "Issue and manage newsroom credentials. Approved reporters must accept the current Reporter job agreement and verify their application mobile number by SMS OTP before credential issuance."
+        "Issue and manage newsroom credentials. Approved reporters must accept the current Reporter job agreement before credential issuance. SMS OTP verification is optional."
       ));
       const result = await apiRequest(modules["reporter-credentials"].path);
       renderReporterAdminSection("reporter-credentials", root, unwrapData(result));
@@ -1817,7 +1817,6 @@ function renderReporterAdminSection(section, root, data) {
             )
         );
         const reporterPrerequisites = reporter.reporter_agreement_accepted
-          && reporter.reporter_mobile_otp_verified
           && reporter.reporter_id_ready
           && reporter.reporter_assignment_ready
           && reporter.reporter_code === credential.reporter_code_snapshot
@@ -2636,7 +2635,7 @@ async function openCredentialDialog(staff, existingCredentials = []) {
   if (!eligibleStaff.length) {
     void showAdminMessage(
       "No eligible staff members",
-      "A Reporter needs an approved application, acceptance of the current Reporter job agreement, SMS OTP verification of the application mobile number, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. An ID card also requires the application's profile photo."
+      "A Reporter needs an approved application, acceptance of the current Reporter job agreement, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. An ID card also requires the application's profile photo. SMS OTP verification is optional."
     );
     return;
   }
@@ -2657,7 +2656,7 @@ async function openCredentialDialog(staff, existingCredentials = []) {
   }
   openFormDialog(
     "Issue staff credential",
-    "For approved Reporters, issuance requires current agreement acceptance, SMS OTP verification of the application mobile number, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. ID cards also require the application photo. Reporter access starts only after the reporter acknowledges a valid authority letter.",
+    "For approved Reporters, issuance requires current agreement acceptance, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. ID cards also require the application photo. SMS OTP verification is optional. Reporter access starts only after the reporter acknowledges a valid authority letter.",
     (form) => {
       const userSelect = appendReporterSelect(form, "user_id", "Staff member", eligibleStaff,
         (person) => `${person.full_name || person.email} · ${person.onboarding_status

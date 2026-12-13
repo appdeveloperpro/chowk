@@ -47,6 +47,10 @@ const onboardingIntegrityMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0101_reporter_onboarding_integrity.sql"),
   "utf8"
 );
+const optionalReporterOtpMigration = fs.readFileSync(
+  path.join(__dirname, "../supabase/migrations/0128_reporter_otp_optional_for_credentials.sql"),
+  "utf8"
+);
 const mobileOtpMigration = fs.readFileSync(
   path.join(__dirname, "../supabase/migrations/0119_reporter_mobile_otp_verification.sql"),
   "utf8"
@@ -320,10 +324,9 @@ test("reporter access stays subscriber-only until onboarding agreements and auth
   assert.doesNotMatch(server, /Your service agreement will be issued after application approval/);
 });
 
-test("reporter credentials require the current job agreement and verified application mobile", () => {
+test("reporter credentials require the current agreement but not mobile OTP", () => {
   assert.match(onboardingIntegrityMigration, /job_agreement_accepted := public\.chowk_reporter_staff_role_agreement_is_accepted\(target_user\)/);
   assert.match(onboardingIntegrityMigration, /approved_application and not job_agreement_accepted/);
-  assert.match(onboardingIntegrityMigration, /approved_application and not public\.chowk_reporter_mobile_is_verified\(target_user\)/);
   assert.match(onboardingIntegrityMigration, /target_signer_name text/);
   assert.match(onboardingIntegrityMigration, /target_acceptance_statement text/);
   assert.match(server, /target_signer_name: body\.signer_name/);
@@ -332,6 +335,11 @@ test("reporter credentials require the current job agreement and verified applic
   assert.match(server, /acceptance\.rendered_sha256 === renderedHash/);
   assert.match(server, /reporter_assignments\?select=user_id,rto:rto_offices/);
   assert.match(server, /can_issue_id_card: canIssueReporterCredential && hasReporterPhoto/);
+  assert.match(optionalReporterOtpMigration, /chowk_reporter_staff_role_agreement_is_accepted\(target_user\)/);
+  assert.doesNotMatch(optionalReporterOtpMigration, /chowk_reporter_mobile_is_verified\(target_user\)/);
+  assert.doesNotMatch(server, /must verify the application mobile number by SMS OTP before credentials can be issued/);
+  assert.match(reporterUi, /SMS OTP verification is optional/);
+  assert.match(reporterUi, /View application and onboarding progress/);
   assert.doesNotMatch(server, /reporter_applications\?select=user_id,status,service_agreement_accepted_at/);
   assert.match(reporterUi, /This is an in-app acknowledgment recorded with your account, not a certified electronic signature/);
 });

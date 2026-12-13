@@ -3425,7 +3425,7 @@ async function adminRoute(request, response, requestUrl, session) {
           .find((result) => !result.response.ok);
         if (onboardingFailure) {
           sendJson(response, onboardingFailure.response.status, {
-            error: apiErrorMessage(onboardingFailure.payload, "Reporter agreement, OTP, and assignment eligibility could not be verified.")
+            error: apiErrorMessage(onboardingFailure.payload, "Reporter agreement and assignment eligibility could not be verified.")
           });
           return;
         }
@@ -3478,7 +3478,6 @@ async function adminRoute(request, response, requestUrl, session) {
             && profilePhotoReadyApplicationIds.has(String(application.id));
           const canIssueReporterCredential = organizationProfileReady
             && hasAcceptedAgreement
-            && hasVerifiedMobile
             && hasReporterId
             && hasReporterAssignment;
           return {
@@ -3532,34 +3531,6 @@ async function adminRoute(request, response, requestUrl, session) {
           || body.valid_until < body.valid_from) {
         sendJson(response, 400, { error: "Choose a valid staff member, credential type, and validity period." });
         return;
-      }
-      const reporterApplication = await supabaseRequest(
-        `/rest/v1/reporter_applications?select=id&user_id=eq.${encodeURIComponent(body.user_id)}&status=in.(approved,active)&limit=1`,
-        { token }
-      );
-      if (!reporterApplication.response.ok) {
-        sendJson(response, reporterApplication.response.status, {
-          error: apiErrorMessage(reporterApplication.payload, "Reporter onboarding status could not be checked.")
-        });
-        return;
-      }
-      if (reporterApplication.payload?.length) {
-        const otpStatus = await supabaseRequest(
-          "/rest/v1/rpc/chowk_admin_reporter_mobile_otp_status",
-          { method: "POST", token, body: { target_users: [body.user_id] } }
-        );
-        if (!otpStatus.response.ok) {
-          sendJson(response, otpStatus.response.status, {
-            error: apiErrorMessage(otpStatus.payload, "Reporter mobile OTP status could not be verified.")
-          });
-          return;
-        }
-        if (!(otpStatus.payload || []).some((row) => row.user_id === body.user_id)) {
-          sendJson(response, 409, {
-            error: "The reporter must verify the application mobile number by SMS OTP before credentials can be issued."
-          });
-          return;
-        }
       }
       const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_issue_credential", {
         method: "POST",

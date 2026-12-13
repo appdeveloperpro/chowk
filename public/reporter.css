@@ -481,6 +481,17 @@
   margin: 0;
 }
 
+.reporter-onboarding-summary {
+  color: #27334a;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.reporter-onboarding-step[open] > .reporter-onboarding-summary {
+  margin-bottom: 2px;
+}
+
 .reporter-onboarding-step > a {
   width: fit-content;
   color: #ba5b2c;
@@ -500,6 +511,29 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.reporter-progress-details {
+  min-width: 0;
+  border: 1px solid #e7eaf0;
+  border-radius: 9px;
+  background: #fcfcfd;
+}
+
+.reporter-progress-details > summary {
+  padding: 12px 14px;
+  color: #27334a;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.reporter-progress-details[open] > summary {
+  border-bottom: 1px solid #e7eaf0;
+}
+
+.reporter-progress-details .reporter-timeline {
+  padding: 12px;
 }
 
 .reporter-timeline li {

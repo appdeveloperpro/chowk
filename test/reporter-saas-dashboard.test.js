@@ -6,6 +6,7 @@ const test = require("node:test");
 const read = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
 const migration = read("../supabase/migrations/0126_reporter_saas_dashboard.sql");
 const operationsMigration = read("../supabase/migrations/0132_reporter_operations_and_delivery.sql");
+const analyticsFixMigration = read("../supabase/migrations/0133_reporter_dashboard_analytics_aggregate_fix.sql");
 const server = read("../src/server.js");
 const html = read("../public/reporter-dashboard.html");
 const css = read("../public/reporter-dashboard.css");
@@ -163,4 +164,17 @@ test("Reporter operations and notification delivery enforce their workflow permi
   assert.match(server, /pathname\.startsWith\("\/api\/admin\/reporter-operations"\) && !isLegacyAdmin/);
   assert.match(server, /userHasActiveReporterAccess\(session\.token, session\.identity\.id\)/);
   assert.match(prisma, /model reporter_notification_deliveries \{/);
+});
+
+test("monthly Reporter analytics counts rows before JSON aggregation", () => {
+  for (const migrationText of [operationsMigration, analyticsFixMigration]) {
+    const summaryFunction = migrationText.match(
+      /create or replace function public\.chowk_reporter_dashboard_summary\(\)[\s\S]*?\$\$;/
+    )?.[0];
+    assert.ok(summaryFunction);
+    assert.match(summaryFunction, /count\(article\.id\)::integer as published_count/);
+    assert.match(summaryFunction, /group by month\.month_start/);
+    assert.match(summaryFunction, /'count', month\.published_count/);
+    assert.doesNotMatch(summaryFunction, /'count',\s*count\(article\.id\)/);
+  }
 });

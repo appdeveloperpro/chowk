@@ -66,6 +66,17 @@ test("reporter desk distinguishes sign-in failures and styles its centered actio
   assert.match(reporterCss, /\.reporter-button \{[\s\S]*text-decoration: none/);
 });
 
+test("Reporter Desk centers initial loading and processing feedback", () => {
+  assert.match(reporterCss, /\.reporter-skeleton \{[\s\S]*justify-items: center/);
+  assert.match(
+    reporterCss,
+    /\.reporter-main \.inline-feedback-region\.info \{[\s\S]*position: fixed[\s\S]*top: 50%[\s\S]*left: 50%/
+  );
+  assert.match(reporterCss, /@keyframes reporter-processing-spin/);
+  assert.match(reporterCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*reporter-processing-spin/);
+  assert.match(inlineFeedback, /region\.setAttribute\("role", kind === "error" \? "alert" : "status"\)/);
+});
+
 test("Reporter Desk includes state-aware, accessible and mobile-safe UX", () => {
   assert.match(reporterUi, /openReporterConfirmation/);
   assert.match(reporterUi, /startReporterOtpCooldown/);

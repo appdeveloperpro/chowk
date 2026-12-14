@@ -912,18 +912,22 @@ begin
       'published_by_month', coalesce((
         select jsonb_agg(jsonb_build_object(
           'label', to_char(month.month_start, 'Mon YY'),
-          'count', count(article.id)
+          'count', month.published_count
         ) order by month.month_start)
-        from generate_series(
-          date_trunc('month', now()) - interval '11 months',
-          date_trunc('month', now()),
-          interval '1 month'
-        ) month(month_start)
-        left join public.articles article
-          on article.author_id = actor
-          and article.workflow_status = 'published'
-          and article.published_at >= month.month_start
-          and article.published_at < month.month_start + interval '1 month'
+        from (
+          select month.month_start, count(article.id)::integer as published_count
+          from generate_series(
+            date_trunc('month', now()) - interval '11 months',
+            date_trunc('month', now()),
+            interval '1 month'
+          ) month(month_start)
+          left join public.articles article
+            on article.author_id = actor
+            and article.workflow_status = 'published'
+            and article.published_at >= month.month_start
+            and article.published_at < month.month_start + interval '1 month'
+          group by month.month_start
+        ) month
       ), '[]'::jsonb)
     )
   );

@@ -41,13 +41,13 @@
 .reporter-next-step,
 .reporter-field-help {
   color: var(--reporter-text);
-  font-size: 15px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 1.55;
 }
 
 .reporter-eyebrow {
   color: var(--reporter-brand);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .reporter-card {
@@ -57,11 +57,11 @@
 }
 
 .reporter-card h2 {
-  font-size: 20px;
+  font-size: 19px;
 }
 
 .reporter-card h3 {
-  font-size: 17px;
+  font-size: 16px;
 }
 
 .reporter-field {
@@ -94,7 +94,8 @@
 
 .reporter-button {
   font-family: var(--reporter-font);
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .reporter-page .reporter-button:not(.secondary) {

@@ -15,6 +15,7 @@ const reporter = read("../public/reporter.js");
 const prisma = read("../prisma/schema.prisma");
 
 test("Reporter SaaS dashboard has a complete route and modern navigation", () => {
+  assert.match(server, /requestUrl\.pathname === "\/reporter\/"\) requestUrl\.pathname = "\/reporter"/);
   assert.match(server, /\/reporter\/dashboard/);
   assert.match(server, /requestUrl\.searchParams\.get\("manage"\) !== "1"/);
   assert.match(server, /if \(hasAccess\) \{[\s\S]{0,180}Location: "\/reporter\/dashboard"/);
@@ -55,6 +56,20 @@ test("Reporter dashboard cards have defined desktop and responsive grid spans", 
   assert.match(css, /@media \(max-width: 980px\)[\s\S]*?\.reporter-dashboard-span-7, \.reporter-dashboard-span-5[^}]*grid-column: span 6/);
   assert.match(css, /@media \(max-width: 720px\)[\s\S]*?\.reporter-dashboard-span-7, \.reporter-dashboard-span-5[^}]*grid-column: span 12/);
   assert.equal((dashboard.match(/card\((?:7|5),/g) || []).length, 6);
+});
+
+test("dashboard requests do not read profile data before a response exists", () => {
+  const requestHelper = dashboard.match(
+    /async function dashboardRequest\([\s\S]*?\n\}/
+  )?.[0];
+  const profileRenderer = dashboard.match(
+    /function renderProfile\(root\) \{[\s\S]*?\n\}/
+  )?.[0];
+  assert.ok(requestHelper);
+  assert.ok(profileRenderer);
+  assert.doesNotMatch(requestHelper, /dashboardData|form\.append/);
+  assert.match(profileRenderer, /dashboardData\.delivery_channels/);
+  assert.match(profileRenderer, /const profileLink =/);
 });
 
 test("Reporter SaaS migration defines operational models and secure RPCs", () => {

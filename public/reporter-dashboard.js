@@ -67,18 +67,6 @@ async function dashboardRequest(path, method = "GET", body) {
       body: JSON.stringify(body)
     })
   });
-  const deliveryNote = el(
-    "p",
-    "reporter-dashboard-help",
-    `Delivery services: email ${dashboardData.delivery_channels?.email ? "configured" : "not configured"}; SMS ${dashboardData.delivery_channels?.sms ? "configured" : "not configured"}.`
-  );
-  form.append(deliveryNote);
-  const profileLink = el("a", "reporter-dashboard-button", "Preview public profile");
-  profileLink.href = `/reporters/${encodeURIComponent(profile.public_profile_slug || "")}`;
-  profileLink.target = "_blank";
-  profileLink.rel = "noopener noreferrer";
-  profileLink.hidden = profile.public_profile_enabled !== true || !profile.public_profile_slug;
-  form.append(profileLink);
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "The request could not be completed.");
   return result.data ?? result;
@@ -894,6 +882,18 @@ function renderProfile(root) {
   const submit = el("button", "reporter-dashboard-button primary", "Save preferences");
   submit.type = "submit";
   form.append(submit);
+  const deliveryNote = el(
+    "p",
+    "reporter-dashboard-help",
+    `Delivery services: email ${dashboardData.delivery_channels?.email ? "configured" : "not configured"}; SMS ${dashboardData.delivery_channels?.sms ? "configured" : "not configured"}.`
+  );
+  form.append(deliveryNote);
+  const profileLink = el("a", "reporter-dashboard-button", "Preview public profile");
+  profileLink.href = `/reporters/${encodeURIComponent(profile.public_profile_slug || "")}`;
+  profileLink.target = "_blank";
+  profileLink.rel = "noopener noreferrer";
+  profileLink.hidden = profile.public_profile_enabled !== true || !profile.public_profile_slug;
+  form.append(profileLink);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     submit.disabled = true;

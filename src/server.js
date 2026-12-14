@@ -8597,6 +8597,8 @@ const server = http.createServer((request, response) => {
     return;
   }
 
+  if (requestUrl.pathname === "/reporter/") requestUrl.pathname = "/reporter";
+
   const publicReporterProfileApi = requestUrl.pathname.match(/^\/api\/reporters\/([a-z0-9]+(?:-[a-z0-9]+)*)$/);
   if (publicReporterProfileApi && request.method === "GET") {
     void (async () => {

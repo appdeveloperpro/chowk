@@ -1,6 +1,6 @@
 .reporter-main {
   display: grid;
-  width: min(920px, calc(100% - 40px));
+  width: min(1120px, calc(100% - 48px));
   gap: 12px;
   margin: 24px auto 44px;
 }

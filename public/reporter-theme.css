@@ -1,14 +1,14 @@
 :root {
-  --reporter-font: Inter, "Segoe UI", "Noto Sans Devanagari", Mangal, Arial, sans-serif;
-  --reporter-ink: #172235;
-  --reporter-text: #334155;
-  --reporter-muted: #566579;
-  --reporter-border: #d9e0ea;
+  --reporter-font: "Noto Sans Devanagari", "Nirmala UI", Mangal, Inter, "Segoe UI", Arial, sans-serif;
+  --reporter-ink: #263248;
+  --reporter-text: #344157;
+  --reporter-muted: #657188;
+  --reporter-border: #e6eaf0;
   --reporter-surface: #fff;
-  --reporter-background: #f4f6fb;
-  --reporter-brand: #b94718;
-  --reporter-brand-hover: #963b17;
-  --reporter-brand-soft: #fff1e9;
+  --reporter-background: #f6f7fb;
+  --reporter-brand: #cf4e14;
+  --reporter-brand-hover: #b94312;
+  --reporter-brand-soft: #fff2e9;
   --reporter-success: #216b48;
   --reporter-warning: #85520a;
   --reporter-danger: #a33131;
@@ -18,11 +18,12 @@
   background: var(--reporter-background);
   color: var(--reporter-ink);
   font-family: var(--reporter-font);
-  font-size: 16px;
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .reporter-main {
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .reporter-page .notice-inner p,
@@ -149,14 +150,14 @@
 .reporter-dashboard-body {
   color: var(--reporter-ink);
   font-family: var(--reporter-font);
-  font-size: 16px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .reporter-dashboard-nav-item {
   color: var(--reporter-text);
   font-family: var(--reporter-font);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .reporter-dashboard-nav-item:hover,
@@ -172,39 +173,39 @@
 
 .reporter-dashboard-sidebar-footer a {
   color: var(--reporter-text);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .reporter-dashboard-sidebar .workspace-nav-label {
   color: var(--reporter-muted);
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .reporter-dashboard-sidebar .workspace-sidebar-note {
   color: var(--reporter-text);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .reporter-dashboard-sidebar .workspace-sidebar-note small {
   color: var(--reporter-muted);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .reporter-dashboard-topbar .workspace-breadcrumb {
   color: var(--reporter-muted);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .reporter-dashboard-brand small,
 .reporter-dashboard-user small,
 .reporter-dashboard-chart-month small {
   color: var(--reporter-muted);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .reporter-dashboard-user {
   color: var(--reporter-text);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .reporter-dashboard-avatar {
@@ -212,7 +213,7 @@
 }
 
 .reporter-dashboard-user strong {
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .reporter-dashboard-signout {
@@ -236,24 +237,24 @@
 }
 
 .reporter-dashboard-page-heading p {
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .reporter-dashboard-eyebrow {
   color: var(--reporter-brand);
-  font-size: 12px;
+  font-size: 10px;
 }
 
 .reporter-dashboard-card h2 {
-  font-size: 18px;
+  font-size: 17px;
 }
 
 .reporter-dashboard-card h3 {
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .reporter-dashboard-status {
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .reporter-dashboard-list-item strong {
@@ -261,21 +262,25 @@
 }
 
 .reporter-dashboard-button,
+.reporter-dashboard-notification-action {
+  font-family: var(--reporter-font);
+  font-size: 13px;
+}
+
 .reporter-dashboard-field input,
 .reporter-dashboard-field select,
-.reporter-dashboard-field textarea,
-.reporter-dashboard-notification-action {
+.reporter-dashboard-field textarea {
   font-family: var(--reporter-font);
   font-size: 14px;
 }
 
 .reporter-dashboard-table th {
   color: var(--reporter-muted);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .reporter-dashboard-calendar-event {
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .reporter-dashboard-button.primary {
@@ -313,8 +318,8 @@
   max-width: 760px;
   margin: 0;
   color: var(--reporter-text);
-  font-size: 15px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 1.55;
 }
 
 .reporter-dashboard-onboarding-list {

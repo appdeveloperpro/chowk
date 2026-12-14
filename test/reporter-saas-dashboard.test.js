@@ -44,11 +44,13 @@ test("Reporter SaaS dashboard has a complete route and modern navigation", () =>
 test("Reporter desk and dashboard share readable typography and accessible contrast tokens", () => {
   assert.match(html, /\/reporter-theme\.css/);
   assert.match(read("../public/reporter.html"), /\/reporter-theme\.css/);
-  assert.match(themeCss, /--reporter-ink:\s*#172235/);
-  assert.match(themeCss, /--reporter-muted:\s*#566579/);
-  assert.match(themeCss, /\.reporter-dashboard-body\s*\{[^}]*font-size:\s*16px/s);
-  assert.match(themeCss, /\.reporter-dashboard-nav-item\s*\{[^}]*font-size:\s*14px/s);
-  assert.match(themeCss, /\.reporter-dashboard-page-heading p\s*\{[^}]*font-size:\s*15px/s);
+  assert.match(themeCss, /--reporter-ink:\s*#263248/);
+  assert.match(themeCss, /--reporter-muted:\s*#657188/);
+  assert.match(themeCss, /\.reporter-dashboard-body\s*\{[^}]*font-size:\s*14px/s);
+  assert.match(themeCss, /\.reporter-dashboard-nav-item\s*\{[^}]*font-size:\s*13px/s);
+  assert.match(themeCss, /\.reporter-dashboard-page-heading p\s*\{[^}]*font-size:\s*14px/s);
+  assert.match(css, /\.reporter-dashboard-card\s*\{[^}]*border-radius:\s*14px/s);
+  assert.match(css, /\.reporter-dashboard-loading::before\s*\{[^}]*animation:\s*reporter-dashboard-spin/s);
 });
 
 test("Reporter dashboard cards have defined desktop and responsive grid spans", () => {

@@ -868,6 +868,69 @@
   box-shadow: 0 5px 16px rgb(24 36 59 / 3%);
 }
 
+.admin-reporter-operation {
+  display: grid;
+  gap: 10px;
+  padding: 18px 20px;
+  border-top: 1px solid #edf0f4;
+}
+
+.admin-reporter-operation h3,
+.admin-reporter-operation p {
+  margin: 0;
+}
+
+.admin-reporter-operation h3 {
+  color: #253149;
+  font-size: 14px;
+}
+
+.admin-reporter-operation p {
+  color: #647086;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.admin-operation-note {
+  width: 100%;
+  min-height: 48px;
+  padding: 9px 11px;
+  border: 1px solid #dfe4ec;
+  border-radius: 7px;
+  color: #253149;
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.admin-operation-note:focus {
+  outline: 2px solid rgb(242 107 48 / 25%);
+  border-color: #ef7b45;
+}
+
+.admin-check-field {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.admin-check-field input {
+  width: 16px;
+  height: 16px;
+  accent-color: #b42432;
+}
+
+.admin-support-message {
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: #f5f7fa;
+}
+
+.admin-reporter-operation .admin-form-field {
+  margin: 0;
+}
+
 .admin-hr-panel {
   display: grid;
   gap: 16px;

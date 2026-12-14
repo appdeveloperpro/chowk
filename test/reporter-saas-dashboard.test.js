@@ -5,15 +5,21 @@ const test = require("node:test");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, file), "utf8");
 const migration = read("../supabase/migrations/0126_reporter_saas_dashboard.sql");
+const operationsMigration = read("../supabase/migrations/0132_reporter_operations_and_delivery.sql");
 const server = read("../src/server.js");
 const html = read("../public/reporter-dashboard.html");
 const css = read("../public/reporter-dashboard.css");
+const themeCss = read("../public/reporter-theme.css");
 const dashboard = read("../public/reporter-dashboard.js");
 const reporter = read("../public/reporter.js");
 const prisma = read("../prisma/schema.prisma");
 
 test("Reporter SaaS dashboard has a complete route and modern navigation", () => {
   assert.match(server, /\/reporter\/dashboard/);
+  assert.match(server, /requestUrl\.searchParams\.get\("manage"\) !== "1"/);
+  assert.match(server, /if \(hasAccess\) \{[\s\S]{0,180}Location: "\/reporter\/dashboard"/);
+  assert.match(server, /if \(\["approved", "active"\]\.includes\(applicationStatus\)\)/);
+  assert.match(server, /if \(!\["approved", "active"\]\.includes\(applicationStatus\)\)/);
   assert.match(server, /reporter-dashboard\.html/);
   assert.match(html, /class="workspace-shell reporter-dashboard-shell"/);
   assert.match(html, /class="workspace-sidebar reporter-dashboard-sidebar"/);
@@ -31,6 +37,16 @@ test("Reporter SaaS dashboard has a complete route and modern navigation", () =>
   assert.match(html, /data-page="safety"/);
   assert.match(css, /@media \(max-width: 720px\)/);
   assert.match(reporter, /Open Reporter dashboard/);
+});
+
+test("Reporter desk and dashboard share readable typography and accessible contrast tokens", () => {
+  assert.match(html, /\/reporter-theme\.css/);
+  assert.match(read("../public/reporter.html"), /\/reporter-theme\.css/);
+  assert.match(themeCss, /--reporter-ink:\s*#172235/);
+  assert.match(themeCss, /--reporter-muted:\s*#566579/);
+  assert.match(themeCss, /\.reporter-dashboard-body\s*\{[^}]*font-size:\s*16px/s);
+  assert.match(themeCss, /\.reporter-dashboard-nav-item\s*\{[^}]*font-size:\s*14px/s);
+  assert.match(themeCss, /\.reporter-dashboard-page-heading p\s*\{[^}]*font-size:\s*15px/s);
 });
 
 test("Reporter dashboard cards have defined desktop and responsive grid spans", () => {
@@ -101,7 +117,9 @@ test("Reporter SaaS APIs cover dashboard, profile, pitches, availability, financ
   assert.match(dashboard, /window\.addEventListener\("hashchange"/);
   assert.match(dashboard, /workspaceArticlesError = articlesResult\.error/);
   assert.match(dashboard, /Story data unavailable/);
-  assert.match(reporter, /Open My stories/);
+  assert.match(reporter, /Open Reporter dashboard/);
+  assert.match(dashboard, /renderOnboarding/);
+  assert.match(dashboard, /active_reporter_access !== true/);
 });
 
 test("Prisma exposes Reporter SaaS operational models", () => {
@@ -118,4 +136,16 @@ test("Prisma exposes Reporter SaaS operational models", () => {
     "reporter_support_tickets",
     "reporter_safety_checkins"
   ].forEach((model) => assert.match(prisma, new RegExp(`model ${model} \\{`)));
+});
+
+test("Reporter operations and notification delivery enforce their workflow permissions", () => {
+  assert.match(operationsMigration, /alter table public\.reporter_notification_deliveries enable row level security/);
+  assert.match(operationsMigration, /revoke all on public\.reporter_notification_deliveries from public, anon, authenticated/);
+  assert.match(operationsMigration, /grant execute on function public\.chowk_claim_reporter_notification_deliveries\(text\[\],integer\) to service_role/);
+  assert.match(operationsMigration, /if actor is null or not \(select public\.chowk_has_any_role\(array\['admin','super_admin'\]\)\) then/);
+  assert.match(operationsMigration, /target_attested is distinct from true/);
+  assert.match(operationsMigration, /reviewed_by = case when target_status = 'paid' then reviewed_by else actor end/);
+  assert.match(server, /pathname\.startsWith\("\/api\/admin\/reporter-operations"\) && !isLegacyAdmin/);
+  assert.match(server, /userHasActiveReporterAccess\(session\.token, session\.identity\.id\)/);
+  assert.match(prisma, /model reporter_notification_deliveries \{/);
 });

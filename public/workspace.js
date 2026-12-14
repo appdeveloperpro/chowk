@@ -1,5 +1,4 @@
 const embeddedReporterDashboard = new URLSearchParams(window.location.search).get("embedded") === "reporter";
-if (embeddedReporterDashboard) document.body.classList.add("workspace-embedded");
 
 const workspaceMessage = document.querySelector("#workspace-message");
 const queue = document.querySelector("#workspace-queue");
@@ -584,7 +583,11 @@ async function request(path, method = "GET", body) {
   });
   const result = await response.json().catch(() => ({}));
   if (response.status === 401) {
-    window.location.replace("/auth?mode=login&next=%2Fworkspace");
+    if (embeddedReporterDashboard && window.parent !== window) {
+      window.parent.postMessage({ type: "reporter-session-expired" }, window.location.origin);
+    } else {
+      window.location.replace("/auth?mode=login&next=%2Fworkspace");
+    }
     throw new Error("Sign in to access the newsroom workspace.");
   }
   if (!response.ok) {
@@ -668,6 +671,9 @@ async function loadNotifications() {
         addAction(row, "Mark read", async () => {
           try {
             await request(`/api/workspace/notifications/${notification.id}/read`, "POST", {});
+            if (embeddedReporterDashboard && window.parent !== window) {
+              window.parent.postMessage({ type: "reporter-notifications-changed" }, window.location.origin);
+            }
             await loadNotifications();
           } catch (error) {
             showMessage(error.message);
@@ -1634,6 +1640,9 @@ mediaFile.addEventListener("change", async () => {
 document.querySelector("#workspace-notifications-read").addEventListener("click", async () => {
   try {
     await request("/api/workspace/notifications/read-all", "POST", {});
+    if (embeddedReporterDashboard && window.parent !== window) {
+      window.parent.postMessage({ type: "reporter-notifications-changed" }, window.location.origin);
+    }
     await loadNotifications();
     await loadTerritoryDashboard();
   } catch (error) {
@@ -1785,8 +1794,19 @@ async function initializeWorkspace() {
     const result = await request("/api/workspace/session");
     identity = result.identity;
     workspaceRole = identity.workspace_role || identity.role;
+    if (embeddedReporterDashboard && workspaceRole !== "reporter") {
+      window.parent.postMessage({ type: "reporter-access-denied" }, window.location.origin);
+      return;
+    }
+    if (embeddedReporterDashboard && workspaceRole === "reporter") {
+      document.body.classList.add("workspace-embedded");
+    }
     const copy = roleContent[workspaceRole];
     if (!copy) {
+      if (embeddedReporterDashboard && window.parent !== window) {
+        window.parent.postMessage({ type: "reporter-access-denied" }, window.location.origin);
+        return;
+      }
       window.location.replace(workspaceRole === "subscriber" ? "/reporter" : "/admin/dashboard");
       return;
     }
@@ -1861,6 +1881,15 @@ document.querySelector("#workspace-sign-out").addEventListener("click", async ()
     window.location.replace("/");
   } catch (error) {
     showMessage(error instanceof Error ? error.message : "Could not sign out.");
+  }
+});
+
+window.addEventListener("message", (event) => {
+  if (event.origin !== window.location.origin || event.source !== window.parent) return;
+  if (event.data?.type === "reporter-open-story"
+      && Number.isSafeInteger(event.data.storyId)
+      && event.data.storyId > 0) {
+    void loadWorkspace({ storyId: event.data.storyId });
   }
 });
 

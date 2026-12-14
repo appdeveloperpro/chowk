@@ -19,6 +19,7 @@ const { validateAssetRegistration, validateAssetMetadataChanges } = require("./n
 const { decodeArticleReportProof, validateArticleReport } = require("./article-report-validation");
 const { inspectReporterApplicationDocument } = require("./reporter-application-documents");
 const { AdminNotificationHub } = require("./admin-notification-hub");
+const { ReporterNotificationDelivery } = require("./reporter-notification-delivery");
 const { listActiveCategories } = require("./prisma-database");
 const { prismaPostgrestRequest, rememberVerifiedToken } = require("./prisma-postgrest");
 const { isReporterPersonName } = require("./reporter-validation");
@@ -1280,6 +1281,17 @@ async function userHasActiveReporterAccess(token, userId) {
     throw new Error(apiErrorMessage(result.payload, "Reporter access could not be verified."));
   }
   return result.payload === true;
+}
+
+async function reporterApplicationStatus(token) {
+  const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_status", {
+    method: "POST",
+    token
+  });
+  if (!result.response.ok) {
+    throw new Error(apiErrorMessage(result.payload, "Reporter application status could not be verified."));
+  }
+  return result.payload?.application?.status || null;
 }
 
 async function reporterMobileForOtp(token, userId) {
@@ -2708,6 +2720,10 @@ async function organizationWorkflowsRoute(request, response, requestUrl, session
       sendJson(response, 403, { error: "Cross-origin request rejected." });
       return;
     }
+    if (pathname.startsWith("/api/admin/reporter-operations") && !isLegacyAdmin) {
+      sendJson(response, 403, { error: "Only administrators can review Reporter operations." });
+      return;
+    }
     if (pathname === "/api/organization/workflows" && request.method === "GET") {
       const [workflows, permissions] = await Promise.all([
         supabaseRequest("/rest/v1/rpc/chowk_org_available_workflows", {
@@ -2966,6 +2982,135 @@ async function adminRoute(request, response, requestUrl, session) {
       return;
     }
 
+    if (pathname === "/api/admin/reporter-operations" && request.method === "GET") {
+      const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_reporter_operations_snapshot", {
+        method: "POST",
+        token,
+        body: {}
+      });
+      sendJson(response, result.response.status, result.response.ok
+        ? { success: true, data: result.payload || {} }
+        : { error: apiErrorMessage(result.payload, "Reporter operations could not be loaded.") });
+      return;
+    }
+
+    if (pathname === "/api/admin/reporter-operations/review" && request.method === "POST") {
+      const body = await readJsonBody(request, 16 * 1024);
+      if (!["pitch", "leave", "expense", "safety"].includes(body.kind)
+          || !Number.isSafeInteger(Number(body.id)) || Number(body.id) < 1
+          || typeof body.status !== "string"
+          || typeof body.note !== "string" || body.note.length > 2000) {
+        sendJson(response, 400, { error: "Provide a valid Reporter operation decision and note." });
+        return;
+      }
+      const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_review_reporter_operation", {
+        method: "POST",
+        token,
+        body: {
+          target_kind: body.kind,
+          target_id: Number(body.id),
+          target_status: body.status,
+          target_note: body.note
+        }
+      });
+      sendJson(response, result.response.status, result.response.ok
+        ? { success: true }
+        : { error: apiErrorMessage(result.payload, "Reporter operation decision could not be saved.") });
+      return;
+    }
+
+    const reporterSupportReply = pathname.match(/^\/api\/admin\/reporter-operations\/tickets\/(\d+)\/reply$/);
+    if (reporterSupportReply && request.method === "POST") {
+      const body = await readJsonBody(request, 32 * 1024);
+      if (typeof body.message !== "string" || body.message.length > 2000
+          || !["waiting", "resolved", "closed"].includes(body.status)) {
+        sendJson(response, 400, { error: "Provide a valid support reply and ticket status." });
+        return;
+      }
+      const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_reply_reporter_support_ticket", {
+        method: "POST",
+        token,
+        body: {
+          target_ticket: Number(reporterSupportReply[1]),
+          target_message: body.message,
+          target_status: body.status
+        }
+      });
+      sendJson(response, result.response.status, result.response.ok
+        ? { success: true }
+        : { error: apiErrorMessage(result.payload, "Support ticket could not be updated.") });
+      return;
+    }
+
+    if (pathname === "/api/admin/reporter-operations/training" && request.method === "POST") {
+      const body = await readJsonBody(request, 128 * 1024);
+      if (typeof body.title !== "string" || typeof body.description !== "string"
+          || typeof body.training_type !== "string" || typeof body.content_url !== "string"
+          || typeof body.content_text !== "string" || body.content_text.length > 100000) {
+        sendJson(response, 400, { error: "Provide valid Reporter training material." });
+        return;
+      }
+      const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_save_reporter_training", {
+        method: "POST",
+        token,
+        body: {
+          target_id: body.id || null,
+          target_title: body.title,
+          target_description: body.description,
+          target_type: body.training_type,
+          target_required: body.is_required === true,
+          target_expires_at: body.expires_at || null,
+          target_content_url: body.content_url,
+          target_content_text: body.content_text,
+          target_active: body.is_active !== false
+        }
+      });
+      sendJson(response, result.response.status, result.response.ok
+        ? { success: true, data: { id: result.payload } }
+        : { error: apiErrorMessage(result.payload, "Reporter training material could not be saved.") });
+      return;
+    }
+
+    if (pathname === "/api/admin/reporter-operations/tasks" && request.method === "POST") {
+      const body = await readJsonBody(request, 16 * 1024);
+      if (typeof body.user_id !== "string" || typeof body.title !== "string"
+          || typeof body.description !== "string") {
+        sendJson(response, 400, { error: "Choose a Reporter and enter a task title." });
+        return;
+      }
+      const result = await supabaseRequest("/rest/v1/rpc/chowk_admin_assign_reporter_task", {
+        method: "POST",
+        token,
+        body: {
+          target_user: body.user_id,
+          target_title: body.title,
+          target_description: body.description,
+          target_due_at: body.due_at || null
+        }
+      });
+      sendJson(response, result.response.status, result.response.ok
+        ? { success: true, data: { id: result.payload } }
+        : { error: apiErrorMessage(result.payload, "Reporter task could not be assigned.") });
+      return;
+    }
+
+    const reporterDeliveryRetry = pathname.match(/^\/api\/admin\/reporter-operations\/deliveries\/(\d+)\/retry$/);
+    if (reporterDeliveryRetry && request.method === "POST") {
+      await readJsonBody(request, 1024);
+      const result = await supabaseRequest(
+        "/rest/v1/rpc/chowk_admin_retry_reporter_notification_delivery",
+        {
+          method: "POST",
+          token,
+          body: { target_delivery: Number(reporterDeliveryRetry[1]) }
+        }
+      );
+      sendJson(response, result.response.status, result.response.ok
+        ? { success: true }
+        : { error: apiErrorMessage(result.payload, "Notification delivery could not be retried.") });
+      return;
+    }
+
     if (pathname === "/api/admin/notifications" && request.method === "GET") {
       const inbox = await supabaseRequest("/rest/v1/rpc/chowk_admin_notification_inbox", {
         method: "POST",
@@ -2977,7 +3122,8 @@ async function adminRoute(request, response, requestUrl, session) {
           success: true,
           data: inbox.payload,
           realtime_available: adminNotificationHub.isAvailable(),
-          delivery_health: adminNotificationHub.getHealth()
+          delivery_health: adminNotificationHub.getHealth(),
+          reporter_delivery_health: reporterNotificationDelivery.getHealth()
         }
         : { error: apiErrorMessage(inbox.payload, "Admin notifications could not be loaded.") });
       return;
@@ -7960,6 +8106,22 @@ async function workspaceRoute(request, response, requestUrl, session) {
     }
 
     if (requestUrl.pathname === "/api/workspace/notifications" && request.method === "GET") {
+      if (role === "reporter") {
+        const preferences = await supabaseRequest(
+          `/rest/v1/reporter_profile_preferences?select=notification_in_app&user_id=eq.${encodeURIComponent(identity.id)}&limit=1`,
+          { token }
+        );
+        if (!preferences.response.ok) {
+          sendJson(response, preferences.response.status, {
+            error: apiErrorMessage(preferences.payload, "Notification preferences could not be loaded.")
+          });
+          return;
+        }
+        if (preferences.payload?.[0]?.notification_in_app === false) {
+          sendJson(response, 200, { success: true, data: [] });
+          return;
+        }
+      }
       const result = await supabaseRequest(
         "/rest/v1/user_notifications?select=id,article_id,title,message,action,is_read,created_at&order=created_at.desc&limit=50",
         { token }
@@ -8423,6 +8585,8 @@ function serveStatic(response, pathname) {
 
 const adminNotificationHub = new AdminNotificationHub();
 void adminNotificationHub.start();
+const reporterNotificationDelivery = new ReporterNotificationDelivery();
+void reporterNotificationDelivery.start();
 
 const server = http.createServer((request, response) => {
   let requestUrl;
@@ -8430,6 +8594,33 @@ const server = http.createServer((request, response) => {
     requestUrl = new URL(request.url, `http://${request.headers.host || host}`);
   } catch {
     sendJson(response, 400, { error: "Invalid request URL." });
+    return;
+  }
+
+  const publicReporterProfileApi = requestUrl.pathname.match(/^\/api\/reporters\/([a-z0-9]+(?:-[a-z0-9]+)*)$/);
+  if (publicReporterProfileApi && request.method === "GET") {
+    void (async () => {
+      try {
+        const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_public_profile", {
+          method: "POST",
+          body: { target_slug: publicReporterProfileApi[1] }
+        });
+        if (!result.response.ok) {
+          sendJson(response, result.response.status, {
+            error: apiErrorMessage(result.payload, "Public Reporter profile could not be loaded.")
+          });
+          return;
+        }
+        if (!result.payload) {
+          sendJson(response, 404, { error: "This public Reporter profile is unavailable." });
+          return;
+        }
+        sendJson(response, 200, { success: true, data: result.payload });
+      } catch (error) {
+        console.error("Public Reporter profile request failed:", error.message);
+        sendJson(response, 503, { error: "Public Reporter profiles are temporarily unavailable." });
+      }
+    })();
     return;
   }
 
@@ -8473,7 +8664,7 @@ const server = http.createServer((request, response) => {
               token: session.token
             }),
             supabaseRequest(
-              `/rest/v1/user_notifications?select=id,title,message,action,is_read,created_at&user_id=eq.${encodeURIComponent(session.identity.id)}&order=created_at.desc,id.desc&limit=50`,
+              `/rest/v1/user_notifications?select=id,article_id,title,message,action,is_read,created_at&user_id=eq.${encodeURIComponent(session.identity.id)}&order=created_at.desc,id.desc&limit=50`,
               { token: session.token }
             )
           ]);
@@ -8485,12 +8676,23 @@ const server = http.createServer((request, response) => {
               return;
             }
           }
+          const dashboardData = dashboard.payload || {};
+          const inAppEnabled = dashboardData.profile?.notification_in_app !== false;
           sendJson(response, 200, {
             success: true,
             data: {
-              ...(dashboard.payload || {}),
-              reporter_status: status.payload || {},
-              notifications: dedupeReporterNotifications(notifications.payload || []).slice(0, 20)
+              ...dashboardData,
+              reporter_status: {
+                ...(status.payload || {}),
+                active_reporter_access: true
+              },
+              delivery_channels: {
+                email: reporterNotificationDelivery.isConfigured("email"),
+                sms: reporterNotificationDelivery.isConfigured("sms")
+              },
+              notifications: inAppEnabled
+                ? dedupeReporterNotifications(notifications.payload || []).slice(0, 20)
+                : []
             }
           });
           return;
@@ -8603,16 +8805,32 @@ const server = http.createServer((request, response) => {
             ? { success: true } : { error: apiErrorMessage(result.payload, "Support ticket could not be created.") });
           return;
         }
+        const supportReply = requestUrl.pathname.match(/^\/api\/reporter\/dashboard\/support\/(\d+)\/reply$/);
+        if (supportReply && request.method === "POST") {
+          const body = await readJsonBody(request, 16 * 1024);
+          const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_reply_support_ticket", {
+            method: "POST",
+            token: session.token,
+            body: {
+              target_ticket: Number(supportReply[1]),
+              target_message: body.message || ""
+            }
+          });
+          sendJson(response, result.response.status, result.response.ok
+            ? { success: true }
+            : { error: apiErrorMessage(result.payload, "Support reply could not be sent.") });
+          return;
+        }
         if (requestUrl.pathname === "/api/reporter/dashboard/training" && request.method === "POST") {
           const body = await readJsonBody(request, 16 * 1024);
-          if (typeof body.training_id !== "string") {
+          if (typeof body.training_id !== "string" || body.attested !== true) {
             sendJson(response, 400, { error: "Choose a valid training item." });
             return;
           }
           const result = await supabaseRequest("/rest/v1/rpc/chowk_reporter_complete_training", {
             method: "POST",
             token: session.token,
-            body: { target_training: body.training_id }
+            body: { target_training: body.training_id, target_attested: body.attested }
           });
           sendJson(response, result.response.status, result.response.ok
             ? { success: true } : { error: apiErrorMessage(result.payload, "Training could not be completed.") });
@@ -10348,9 +10566,12 @@ const server = http.createServer((request, response) => {
       }
       const hasAccess = await userHasActiveReporterAccess(session.token, session.identity.id);
       if (!hasAccess) {
-        response.writeHead(302, { Location: "/reporter", "Cache-Control": "no-store" });
-        response.end();
-        return;
+        const applicationStatus = await reporterApplicationStatus(session.token);
+        if (!["approved", "active"].includes(applicationStatus)) {
+          response.writeHead(302, { Location: "/reporter", "Cache-Control": "no-store" });
+          response.end();
+          return;
+        }
       }
       response.setHeader("Cache-Control", "no-store");
       serveStatic(response, "/reporter-dashboard.html");
@@ -10360,12 +10581,45 @@ const server = http.createServer((request, response) => {
     });
     return;
   }
+  if (pathname === "/reporter" && requestUrl.searchParams.get("manage") !== "1") {
+    void (async () => {
+      const session = await getSession(request, response, userCookie);
+      if (!session || !["subscriber", "reporter"].includes(session.identity.role)) {
+        response.setHeader("Cache-Control", "no-store");
+        serveStatic(response, "/reporter.html");
+        return;
+      }
+      const hasAccess = await userHasActiveReporterAccess(session.token, session.identity.id);
+      if (hasAccess) {
+        response.writeHead(302, { Location: "/reporter/dashboard", "Cache-Control": "no-store" });
+        response.end();
+        return;
+      }
+      const applicationStatus = await reporterApplicationStatus(session.token);
+      if (["approved", "active"].includes(applicationStatus)) {
+        response.writeHead(302, { Location: "/reporter/dashboard", "Cache-Control": "no-store" });
+        response.end();
+        return;
+      }
+      response.setHeader("Cache-Control", "no-store");
+      serveStatic(response, "/reporter.html");
+    })().catch((error) => {
+      console.error("Could not verify Reporter account destination:", error.message);
+      sendJson(response, 503, { error: "Reporter account status is temporarily unavailable." });
+    });
+    return;
+  }
   if (pathname === "/workspace") {
     void (async () => {
       const userSession = await getSession(request, response, userCookie);
       return userSession || await getSession(request, response, adminCookie);
     })().then(async (session) => {
       if (!session) {
+        if (requestUrl.searchParams.get("embedded") === "reporter") {
+          response.setHeader("Cache-Control", "no-store");
+          serveStatic(response, "/workspace.html");
+          return;
+        }
         response.writeHead(302, { Location: "/auth?mode=login&next=%2Fworkspace", "Cache-Control": "no-store" });
         response.end();
         return;
@@ -10377,6 +10631,11 @@ const server = http.createServer((request, response) => {
           : "/reporter/dashboard#stories";
         response.writeHead(302, { Location: destination, "Cache-Control": "no-store" });
         response.end();
+        return;
+      }
+      if (requestUrl.searchParams.get("embedded") === "reporter" && workspaceRole !== "reporter") {
+        response.setHeader("Cache-Control", "no-store");
+        serveStatic(response, "/workspace.html");
         return;
       }
       if (requestUrl.searchParams.get("open") === "assets"
@@ -10431,6 +10690,10 @@ const server = http.createServer((request, response) => {
     serveStatic(response, "/contributor.html");
     return;
   }
+  if (/^\/reporters\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(pathname)) {
+    serveStatic(response, "/reporter-profile.html");
+    return;
+  }
   const staticPath = {
     "/auth": "/auth.html",
     "/reporter": "/reporter.html",
@@ -10444,11 +10707,13 @@ const server = http.createServer((request, response) => {
     "/legal/corrections-takedown-grievance": "/legal.html"
     ,"/opinion-submit": "/opinion-submit.html"
   }[pathname] || pathname;
+  if (pathname === "/reporter") response.setHeader("Cache-Control", "no-store");
   serveStatic(response, staticPath);
 });
 
 server.on("close", () => {
   void adminNotificationHub.stop();
+  void reporterNotificationDelivery.stop();
 });
 
 server.listen(port, host, () => {

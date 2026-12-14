@@ -136,8 +136,8 @@ function setReporterIntro(application, reporter, activeAccess) {
   if (!eyebrow || !heading || !copy) return;
   if (activeAccess) {
     eyebrow.textContent = "NEWSROOM · REPORTER DASHBOARD";
-    heading.textContent = "Your reporter dashboard";
-    copy.textContent = "Manage onboarding, view your credentials and submitted documents, follow application status, and open your full newsroom workspace.";
+    heading.textContent = "Your Reporter account";
+    copy.textContent = "Your Reporter Dashboard is your home for stories, assignments, training, finance, and support. This page keeps your application and credential records available.";
   } else if (application || reporter) {
     eyebrow.textContent = "REPORTER ACCOUNT";
     heading.textContent = "Your reporter application";
@@ -2474,7 +2474,7 @@ function renderStatus() {
   statusPanel.hidden = false;
   const application = reporterData.application;
   const reporter = reporterData.reporter;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = reporterTodayValue();
   const activeAuthority = reporterData.credentials?.some((credential) =>
     credential.credential_type === "authority_letter"
       && credential.status === "active"
@@ -2485,6 +2485,10 @@ function renderStatus() {
   const mobileVerified = reporterData.mobile_otp_verified === true;
   const acceptedCurrentJobAgreement = Boolean(reporterJobAgreement?.accepted);
   const hasReporterAccess = reporterData.active_reporter_access === true;
+  const pendingAuthority = reporterData.credentials?.some((credential) =>
+    credential.credential_type === "authority_letter"
+      && credential.status === "pending_acceptance"
+  );
   if (!application && !reporter) {
     if (identity.role === "subscriber") {
       statusPanel.hidden = true;
@@ -2503,9 +2507,7 @@ function renderStatus() {
     const actions = element("div", "reporter-credential-actions");
     const reporterHub = element("a", "reporter-button", "Open Reporter dashboard");
     reporterHub.href = "/reporter/dashboard";
-    const storiesLink = element("a", "reporter-button secondary", "Open My stories");
-    storiesLink.href = "/reporter/dashboard#stories";
-    actions.append(reporterHub, storiesLink);
+    actions.append(reporterHub);
     statusPanel.append(actions);
   }
   if (application) {
@@ -2577,10 +2579,17 @@ function renderStatus() {
       pending: "Under review",
       needs_information: "Action needed",
       approved: "Approved · onboarding required",
-      active: "Active reporter",
+      active: hasReporterAccess
+        ? "Active Reporter"
+        : acceptedCurrentJobAgreement && activeAuthority
+          ? "Access activation pending"
+          : "Onboarding action needed",
       rejected: "Not approved"
     }[application.status] || application.status;
-    const status = element("span", `reporter-status-pill ${application.status}`, statusLabel);
+    const statusClass = ["approved", "active"].includes(application.status) && !hasReporterAccess
+      ? "pending_acceptance"
+      : application.status;
+    const status = element("span", `reporter-status-pill ${statusClass}`, statusLabel);
     statusPanel.append(status);
     const details = element("div", "reporter-data-grid");
     details.append(
@@ -2684,9 +2693,13 @@ function renderStatus() {
       statusPanel.append(element(
         "p",
         "reporter-next-step",
-        identity?.role === "subscriber"
-          ? "Your account remains a subscriber until you accept the current Reporter job agreement and acknowledge a valid authority letter issued for your assigned area. SMS OTP verification is optional."
-          : "Your application is approved. Reporter access requires the current Reporter job agreement and acknowledgement of a valid authority letter. SMS OTP verification is optional."
+        !acceptedCurrentJobAgreement
+          ? "Next: accept the current Reporter job agreement above. Then acknowledge the valid authority letter issued for your area. Mobile verification is optional."
+          : pendingAuthority
+            ? "Next: acknowledge the authority letter issued for your area. Mobile verification is optional."
+            : activeAuthority
+              ? "Your onboarding acknowledgements are complete. Reporter access is waiting for newsroom activation."
+              : "Your agreement is accepted. The newsroom will issue a valid authority letter for your assigned area."
       ));
     } else if (application.status === "active") {
       statusPanel.append(element(
@@ -2694,8 +2707,12 @@ function renderStatus() {
         hasReporterAccess ? "reporter-next-step success" : "reporter-next-step",
         hasReporterAccess
           ? "Your valid authority letter is acknowledged and reporter access is active."
+          : !acceptedCurrentJobAgreement
+            ? "Your current Reporter job agreement needs acceptance before newsroom access can be active."
+            : pendingAuthority
+              ? "Acknowledge the current authority letter issued for your area."
           : activeAuthority
-              ? "Your reporter onboarding is incomplete. Contact an administrator to review your access."
+              ? "Your onboarding acknowledgements are complete. Reporter access is waiting for newsroom activation."
               : "No currently valid acknowledged authority letter was found. Contact an administrator to review your credential."
       ));
     } else if (application.status === "pending") {
@@ -2959,7 +2976,10 @@ function renderCredentials() {
               typed_name: typedName.value.trim()
             });
             showMessage("Authority letter acknowledged. The newsroom can now issue your Reporter ID card.", true);
-            await loadReporterDesk();
+            const refreshed = await loadReporterDesk();
+            if (refreshed && reporterData.active_reporter_access === true) {
+              window.location.replace("/reporter/dashboard?welcome=1");
+            }
           } catch (error) {
             showMessage(error.message);
           } finally {
@@ -3052,10 +3072,6 @@ async function loadReporterDesk() {
   identity = sessionResult.identity;
   sessionPanel.className = "reporter-card";
   sessionPanel.removeAttribute("aria-busy");
-  sessionPanel.replaceChildren(
-    element("h2", "", `Welcome, ${identity.name || identity.email}`),
-    element("p", "reporter-card-copy", `Account role: ${identity.role}. Reporter access is activated only after application approval and required onboarding acknowledgements.`)
-  );
   try {
     const draftRequest = identity.role === "subscriber"
       ? request("/api/reporter/application-draft")
@@ -3076,6 +3092,16 @@ async function loadReporterDesk() {
     };
     reporterJobAgreement = agreementResult.data?.agreement || null;
     reporterJobAgreementError = agreementResult.error || "";
+    sessionPanel.replaceChildren(
+      element("h2", "", `Welcome, ${identity.name || identity.email}`),
+      element(
+        "p",
+        "reporter-card-copy",
+        reporterData.active_reporter_access
+          ? "Your account remains a subscriber; your active Reporter assignment grants your newsroom access."
+          : `Account role: ${identity.role}. Reporter access activates after application approval and required onboarding acknowledgements.`
+      )
+    );
     setReporterIntro(
       reporterData.application,
       reporterData.reporter,

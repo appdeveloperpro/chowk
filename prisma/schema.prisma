@@ -2793,6 +2793,7 @@ model reporter_pitches {
   editorial_note        String    @default("")
   submitted_at          DateTime  @default(now()) @db.Timestamptz(6)
   reviewed_at           DateTime? @db.Timestamptz(6)
+  reviewed_by           String?   @db.Uuid
   updated_at            DateTime  @default(now()) @db.Timestamptz(6)
   @@index([user_id, updated_at(sort: Desc)])
   @@schema("public")
@@ -2822,6 +2823,7 @@ model reporter_tasks {
   due_at      DateTime? @db.Timestamptz(6)
   assigned_by String?   @db.Uuid
   completed_at DateTime? @db.Timestamptz(6)
+  safety_reminder_sent_at DateTime? @db.Timestamptz(6)
   created_at  DateTime  @default(now()) @db.Timestamptz(6)
   updated_at  DateTime  @default(now()) @db.Timestamptz(6)
   @@index([user_id, status])
@@ -2861,6 +2863,8 @@ model reporter_leave_requests {
   reason       String
   status       String   @default("pending")
   reviewer_note String  @default("")
+  reviewed_by  String?  @db.Uuid
+  reviewed_at  DateTime? @db.Timestamptz(6)
   created_at   DateTime @default(now()) @db.Timestamptz(6)
   @@index([user_id, created_at(sort: Desc)])
   @@schema("public")
@@ -2877,6 +2881,9 @@ model reporter_expenses {
   proof_storage_path String?
   status            String   @default("submitted")
   reviewer_note     String   @default("")
+  reviewed_by       String?  @db.Uuid
+  reviewed_at       DateTime? @db.Timestamptz(6)
+  paid_at           DateTime? @db.Timestamptz(6)
   created_at        DateTime @default(now()) @db.Timestamptz(6)
   @@index([user_id, created_at(sort: Desc)])
   @@schema("public")
@@ -2906,6 +2913,11 @@ model reporter_training {
   is_required   Boolean   @default(false)
   expires_at    DateTime? @db.Timestamptz(6)
   is_active     Boolean   @default(true)
+  content_url   String    @default("")
+  content_text  String    @default("")
+  created_by    String?   @db.Uuid
+  updated_by    String?   @db.Uuid
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
   created_at    DateTime  @default(now()) @db.Timestamptz(6)
   @@schema("public")
 }
@@ -2917,6 +2929,8 @@ model reporter_training_completions {
   completed_at          DateTime  @default(now()) @db.Timestamptz(6)
   expires_at            DateTime? @db.Timestamptz(6)
   certificate_reference String    @default("")
+  attested_at           DateTime? @db.Timestamptz(6)
+  attestation_text      String    @default("")
   @@unique([user_id, training_id])
   @@schema("public")
 }
@@ -2954,7 +2968,27 @@ model reporter_safety_checkins {
   latitude      Decimal? @db.Decimal(9, 6)
   longitude     Decimal? @db.Decimal(9, 6)
   created_at    DateTime @default(now()) @db.Timestamptz(6)
+  reviewed_by   String?  @db.Uuid
+  reviewed_at   DateTime? @db.Timestamptz(6)
+  reviewer_note String   @default("")
   @@index([user_id, created_at(sort: Desc)])
+  @@schema("public")
+}
+
+model reporter_notification_deliveries {
+  id              BigInt    @id @default(autoincrement())
+  notification_id BigInt
+  user_id         String    @db.Uuid
+  channel         String
+  status          String    @default("queued")
+  attempts        Int       @default(0)
+  next_attempt_at DateTime  @default(now()) @db.Timestamptz(6)
+  sent_at         DateTime? @db.Timestamptz(6)
+  last_error      String    @default("")
+  retried_by      String?   @db.Uuid
+  retried_at      DateTime? @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  @@unique([notification_id, channel])
   @@schema("public")
 }
 

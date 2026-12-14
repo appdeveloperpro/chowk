@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f6fb">
+    <title>Reporter profile | CHOWK NEWS</title>
+    <style>
+      :root { color-scheme: light; font-family: Arial, sans-serif; color: #233149; background: #f4f6fb; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+      main { width: min(680px, 100%); padding: clamp(24px, 6vw, 48px); border: 1px solid #dfe4ec; border-radius: 20px; background: white; box-shadow: 0 20px 60px rgb(26 42 68 / 8%); }
+      .brand { color: #a62232; font-size: 13px; font-weight: 800; letter-spacing: .14em; }
+      h1 { margin: 28px 0 12px; font-size: clamp(28px, 6vw, 42px); }
+      p { color: #647086; line-height: 1.7; }
+      .details { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+      .details span { padding: 8px 11px; border: 1px solid #e4e8ef; border-radius: 999px; color: #46556c; font-size: 13px; }
+      .state { padding: 20px 0; }
+      a { display: inline-block; margin-top: 30px; color: #a62232; font-weight: 700; }
+    </style>
+    <script src="/reporter-profile.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <div class="brand">CHOWK NEWS · REPORTER</div>
+      <section id="profile" class="state" aria-live="polite">
+        <p>Loading public profile…</p>
+      </section>
+      <a href="/">Visit CHOWK NEWS</a>
+    </main>
+  </body>
+</html>

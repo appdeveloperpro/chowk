@@ -47,6 +47,9 @@ test("admin notification events are delivered only to the matching inbox", async
       if (statement === "SELECT * FROM public.chow_claim_reporter_document_cleanup_jobs()") {
         return { rows: [] };
       }
+      if (statement === "SELECT public.chowk_enqueue_reporter_task_due_reminders() AS created_count") {
+        return { rows: [{ created_count: 0 }] };
+      }
       assert.equal(
         statement,
         "SELECT public.chowk_enqueue_stale_admin_notification_reminders() AS created_count"
@@ -206,6 +209,39 @@ test("stale reminder worker health reports success and retryable failure", async
   assert.equal(hub.getHealth().stale_reminders.consecutive_failures, 1);
   assert.ok(logger.entries.some(([level, message]) =>
     level === "error" && message.includes("will retry")
+  ));
+  await hub.stop();
+});
+
+test("overdue Reporter task reminder worker reports success and retryable failure", async () => {
+  const logger = createLogger();
+  const hub = new AdminNotificationHub({
+    connectionString: "postgresql://local/test",
+    logger
+  });
+  hub.connected = true;
+  await hub.runReporterTaskReminderCheck({
+    async query(statement) {
+      assert.equal(
+        statement,
+        "SELECT public.chowk_enqueue_reporter_task_due_reminders() AS created_count"
+      );
+      return { rows: [{ created_count: 2 }] };
+    }
+  });
+
+  assert.equal(hub.getHealth().reporter_task_reminders.reminders_created, 2);
+  assert.equal(hub.getHealth().reporter_task_reminders.consecutive_failures, 0);
+
+  await hub.runReporterTaskReminderCheck({
+    async query() {
+      throw new Error("temporary database failure");
+    }
+  });
+
+  assert.equal(hub.getHealth().reporter_task_reminders.consecutive_failures, 1);
+  assert.ok(logger.entries.some(([level, message]) =>
+    level === "error" && message.includes("Overdue Reporter task reminder check failed")
   ));
   await hub.stop();
 });

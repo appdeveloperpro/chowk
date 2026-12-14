@@ -86,8 +86,14 @@
 .reporter-dashboard-table th, .reporter-dashboard-table td { padding: 10px 8px; border-bottom: 1px solid #edf0f4; text-align: left; vertical-align: top; }
 .reporter-dashboard-table th { color: var(--reporter-muted); font-size: 9px; text-transform: uppercase; }
 .reporter-dashboard-empty { padding: 18px; border: 1px dashed #dce2ec; border-radius: 9px; color: var(--reporter-muted); text-align: center; font-size: 11px; }
-.reporter-dashboard-chart { display: grid; height: 180px; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: end; gap: 7px; padding-top: 20px; border-bottom: 1px solid var(--reporter-border); }
+.reporter-dashboard-chart { display: grid; height: 205px; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: end; gap: 7px; padding-top: 20px; border-bottom: 1px solid var(--reporter-border); }
+.reporter-dashboard-chart-month { display: grid; min-width: 0; height: 100%; grid-template-rows: 1fr auto; justify-items: center; align-items: end; gap: 5px; }
 .reporter-dashboard-chart-bar { min-height: 8px; border-radius: 5px 5px 0 0; background: linear-gradient(180deg, #ef7b45, #b42432); }
+.reporter-dashboard-chart-month small { overflow: hidden; max-width: 100%; color: var(--reporter-muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.reporter-dashboard-notification-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.reporter-dashboard-notification-action { padding: 4px 7px; border: 1px solid var(--reporter-border); border-radius: 6px; background: #fff; color: var(--reporter-navy); font: 700 9px Arial, sans-serif; cursor: pointer; }
+.reporter-dashboard-notification-action:disabled { cursor: wait; opacity: .6; }
+.reporter-dashboard-help { grid-column: 1 / -1; margin: 0; color: var(--reporter-muted); font-size: 11px; line-height: 1.6; }
 .reporter-dashboard-calendar { display: grid; grid-template-columns: repeat(7, minmax(70px, 1fr)); gap: 6px; overflow-x: auto; }
 .reporter-dashboard-calendar-day { min-height: 90px; padding: 8px; border: 1px solid var(--reporter-border); border-radius: 8px; background: #fff; font-size: 10px; }
 .reporter-dashboard-calendar-day strong { display: block; margin-bottom: 6px; }

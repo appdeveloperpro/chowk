@@ -29,6 +29,7 @@ class AdminNotificationHub {
     this.reminderTimer = null;
     this.reporterDraftCleanupTimer = null;
     this.reporterDraftCleanupInFlight = false;
+    this.reporterTaskReminderInFlight = false;
     this.listenerQueryTails = new WeakMap();
     this.lastConnectedAt = null;
     this.lastDisconnectedAt = null;
@@ -36,6 +37,12 @@ class AdminNotificationHub {
     this.reminderRunInFlight = false;
     this.reminderHealth = {
       lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastErrorAt: null,
+      consecutiveFailures: 0,
+      remindersCreated: 0
+    };
+    this.reporterTaskReminderHealth = {
       lastSuccessAt: null,
       lastErrorAt: null,
       consecutiveFailures: 0,
@@ -81,6 +88,13 @@ class AdminNotificationHub {
         last_error_at: this.reminderHealth.lastErrorAt,
         consecutive_failures: this.reminderHealth.consecutiveFailures,
         reminders_created: this.reminderHealth.remindersCreated
+      },
+      reporter_task_reminders: {
+        interval_seconds: reminderIntervalMs / 1000,
+        last_success_at: this.reporterTaskReminderHealth.lastSuccessAt,
+        last_error_at: this.reporterTaskReminderHealth.lastErrorAt,
+        consecutive_failures: this.reporterTaskReminderHealth.consecutiveFailures,
+        reminders_created: this.reporterTaskReminderHealth.remindersCreated
       }
     };
   }
@@ -128,7 +142,7 @@ class AdminNotificationHub {
       }, 30_000);
       this.heartbeatTimer.unref();
       this.reminderTimer = setInterval(() => {
-        void this.runReminderCheck(client);
+        void this.runReminderCheck(client).then(() => this.runReporterTaskReminderCheck(client));
       }, reminderIntervalMs);
       this.reminderTimer.unref();
       this.reporterDraftCleanupTimer = setInterval(() => {
@@ -137,7 +151,7 @@ class AdminNotificationHub {
       this.reporterDraftCleanupTimer.unref();
       await this.runReporterDraftCleanup(client);
       if (this.stopped || this.listener !== client) return;
-      void this.runReminderCheck(client);
+      void this.runReminderCheck(client).then(() => this.runReporterTaskReminderCheck(client));
       this.logger.info("Admin notification realtime listener connected.");
     } catch (error) {
       this.handleDisconnect(client, error);
@@ -186,6 +200,7 @@ class AdminNotificationHub {
       if (!Number.isSafeInteger(createdCount) || createdCount < 0) {
         throw new Error("The stale reminder worker returned an invalid count.");
       }
+
       this.reminderHealth.lastSuccessAt = new Date().toISOString();
       this.reminderHealth.lastErrorAt = null;
       this.reminderHealth.consecutiveFailures = 0;
@@ -199,6 +214,35 @@ class AdminNotificationHub {
       this.logger.error("Stale admin review reminder check failed; it will retry:", error.message);
     } finally {
       this.reminderRunInFlight = false;
+      if (this.listenerQueryInFlight === client) this.listenerQueryInFlight = null;
+    }
+  }
+
+  async runReporterTaskReminderCheck(client = this.listener) {
+    if (!client || !this.connected || this.reporterTaskReminderInFlight
+        || this.listenerQueryInFlight === client) return;
+    this.reporterTaskReminderInFlight = true;
+    this.listenerQueryInFlight = client;
+    try {
+      const result = await this.queryListener(
+        client,
+        "SELECT public.chowk_enqueue_reporter_task_due_reminders() AS created_count"
+      );
+      const createdCount = Number(result.rows?.[0]?.created_count ?? 0);
+      if (!Number.isSafeInteger(createdCount) || createdCount < 0) {
+        throw new Error("The Reporter task reminder worker returned an invalid count.");
+      }
+      this.reporterTaskReminderHealth.lastSuccessAt = new Date().toISOString();
+      this.reporterTaskReminderHealth.lastErrorAt = null;
+      this.reporterTaskReminderHealth.consecutiveFailures = 0;
+      this.reporterTaskReminderHealth.remindersCreated += createdCount;
+      if (createdCount) this.logger.info(`Queued ${createdCount} overdue Reporter task reminder(s).`);
+    } catch (error) {
+      this.reporterTaskReminderHealth.lastErrorAt = new Date().toISOString();
+      this.reporterTaskReminderHealth.consecutiveFailures += 1;
+      this.logger.error("Overdue Reporter task reminder check failed; it will retry:", error.message);
+    } finally {
+      this.reporterTaskReminderInFlight = false;
       if (this.listenerQueryInFlight === client) this.listenerQueryInFlight = null;
     }
   }

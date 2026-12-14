@@ -1,7 +1,9 @@
 let dashboardData = null;
 let workspaceArticles = [];
+let workspaceWorkflowCounts = null;
 let workspaceArticlesError = "";
 let activePage = "overview";
+let notificationPopover = null;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -18,11 +20,27 @@ function formatDate(value) {
     : new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(date);
 }
 
+function indiaDateKey(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
 function formatMoney(amount, currency = "INR") {
   const number = Number(amount || 0);
+  const currencyCode = /^[A-Z]{3}$/.test(String(currency || "").toUpperCase())
+    ? String(currency).toUpperCase()
+    : "INR";
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
-    currency: String(currency || "INR"),
+    currency: currencyCode,
     maximumFractionDigits: 2
   }).format(number);
 }
@@ -49,6 +67,18 @@ async function dashboardRequest(path, method = "GET", body) {
       body: JSON.stringify(body)
     })
   });
+  const deliveryNote = el(
+    "p",
+    "reporter-dashboard-help",
+    `Delivery services: email ${dashboardData.delivery_channels?.email ? "configured" : "not configured"}; SMS ${dashboardData.delivery_channels?.sms ? "configured" : "not configured"}.`
+  );
+  form.append(deliveryNote);
+  const profileLink = el("a", "reporter-dashboard-button", "Preview public profile");
+  profileLink.href = `/reporters/${encodeURIComponent(profile.public_profile_slug || "")}`;
+  profileLink.target = "_blank";
+  profileLink.rel = "noopener noreferrer";
+  profileLink.hidden = profile.public_profile_enabled !== true || !profile.public_profile_slug;
+  form.append(profileLink);
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "The request could not be completed.");
   return result.data ?? result;
@@ -85,6 +115,110 @@ function listItem(title, description, right) {
   return item;
 }
 
+function onboardingStep(title, description, state, action = null) {
+  const item = el("li", "reporter-dashboard-onboarding-step");
+  const content = el("div", "reporter-dashboard-onboarding-step-copy");
+  content.append(el("strong", "", title), el("p", "", description));
+  if (action) content.append(action);
+  const badge = statusPill(state === "Complete" ? "completed" : state === "Waiting" ? "scheduled" : "pending");
+  badge.textContent = state;
+  item.append(content, badge);
+  return item;
+}
+
+function currentAuthorityLetter(credentials) {
+  const today = indiaDateKey(new Date());
+  return (credentials || []).find((credential) =>
+    credential.credential_type === "authority_letter"
+      && credential.status === "active"
+      && credential.acknowledged_at
+      && credential.valid_from <= today
+      && credential.valid_until >= today
+  );
+}
+
+function renderOnboarding(status, agreement, agreementError = "") {
+  document.body.classList.add("reporter-dashboard-onboarding");
+  document.querySelector(".reporter-dashboard-nav").hidden = true;
+  document.querySelector(".workspace-nav-label").hidden = true;
+  document.querySelector(".workspace-sidebar-note").hidden = true;
+  document.querySelector("#reporter-dashboard-notifications").hidden = true;
+  document.querySelector("#reporter-dashboard-page-label").textContent = "Onboarding";
+  document.querySelector("#reporter-dashboard-code").textContent =
+    status.reporter?.reporter_code || "Onboarding";
+
+  const root = document.querySelector("#reporter-dashboard-page");
+  const accountUrl = "/reporter?manage=1#reporter-status";
+  const accountAction = (label) => {
+    const link = el("a", "reporter-dashboard-button", label);
+    link.href = accountUrl;
+    return link;
+  };
+  const application = status.application || {};
+  const hasAcceptedAgreement = agreement?.accepted === true;
+  const authorityLetter = currentAuthorityLetter(status.credentials);
+  const pendingAuthority = (status.credentials || []).some((credential) =>
+    credential.credential_type === "authority_letter"
+      && credential.status === "pending_acceptance"
+  );
+  const steps = [
+    onboardingStep(
+      "Application approved",
+      "Your application review is complete.",
+      "Complete"
+    ),
+    onboardingStep(
+      "Current Reporter job agreement",
+      agreementError
+        ? `The agreement status could not be verified. ${agreementError}`
+        : hasAcceptedAgreement
+          ? `Version ${agreement.version || ""} is accepted.`
+          : "Review and accept the current agreement in your Reporter account.",
+      hasAcceptedAgreement ? "Complete" : "Action needed",
+      hasAcceptedAgreement ? null : accountAction("Review agreement")
+    ),
+    onboardingStep(
+      "Authority letter",
+      authorityLetter
+        ? "Your current authority letter is acknowledged and valid."
+        : pendingAuthority
+          ? "Acknowledge the authority letter issued for your assignment."
+          : "Waiting for the newsroom to issue a valid authority letter.",
+      authorityLetter ? "Complete" : pendingAuthority ? "Action needed" : "Waiting",
+      authorityLetter ? null : accountAction(pendingAuthority ? "Review authority letter" : "View Reporter account")
+    ),
+    onboardingStep(
+      "Newsroom access",
+      "Stories and field-work tools unlock after the required onboarding and access assignment are complete.",
+      "Waiting"
+    )
+  ];
+  const list = el("ol", "reporter-dashboard-onboarding-list");
+  steps.forEach((step) => list.append(step));
+
+  const cardNode = card(12, "Your activation checklist");
+  cardNode.append(list);
+  const completeRequirements = hasAcceptedAgreement && Boolean(authorityLetter);
+  const message = completeRequirements
+    ? "Your required acknowledgements are complete. Reporter access is waiting for newsroom activation."
+    : application.status === "active"
+      ? "Your Reporter account needs an onboarding or access review. Check the steps above, then contact the newsroom if access remains pending."
+      : "Your application is approved. Complete the remaining steps above to activate your Reporter workspace.";
+  const summary = el("section", "reporter-dashboard-onboarding-summary");
+  const accessBadge = statusPill("pending");
+  accessBadge.textContent = application.status === "active" ? "Access review" : "Onboarding";
+  summary.append(
+    accessBadge,
+    el("p", "", message),
+    accountAction("Open Reporter account")
+  );
+  root.replaceChildren(
+    pageHeading("Reporter onboarding", "Welcome to your Reporter workspace", "Your application and onboarding are together here. Complete the required steps to unlock newsroom tools."),
+    summary,
+    cardNode
+  );
+}
+
 function field(labelText, name, type = "text", value = "", options = {}) {
   const wrapper = el("label", `reporter-dashboard-field${options.full ? " full" : ""}`);
   wrapper.append(el("span", "", labelText));
@@ -113,6 +247,18 @@ async function loadDashboard() {
   const page = document.querySelector("#reporter-dashboard-page");
   page.innerHTML = '<div class="reporter-dashboard-loading">Loading your Reporter dashboard…</div>';
   try {
+    const status = await dashboardRequest("/api/reporter/status");
+    if (status.active_reporter_access !== true) {
+      if (!["approved", "active"].includes(status.application?.status)) {
+        window.location.replace("/reporter");
+        return;
+      }
+      const agreementResult = await dashboardRequest("/api/reporter/staff-agreement")
+        .then((agreement) => ({ agreement, error: "" }))
+        .catch((error) => ({ agreement: null, error: error.message }));
+      renderOnboarding(status, agreementResult.agreement, agreementResult.error);
+      return;
+    }
     const [dashboard, articlesResult] = await Promise.all([
       dashboardRequest("/api/reporter/dashboard"),
       dashboardRequest("/api/workspace/articles").then(
@@ -124,12 +270,17 @@ async function loadDashboard() {
     workspaceArticlesError = articlesResult.error;
     const articles = articlesResult.articles;
     workspaceArticles = Array.isArray(articles.articles) ? articles.articles : [];
+    workspaceWorkflowCounts = articles.workflow_counts || null;
     const profile = dashboard.reporter_status?.profile || dashboard.reporter_status?.application?.profile || {};
     const identityName = profile.full_name || "Reporter";
     document.querySelector("#reporter-dashboard-name").textContent = identityName;
     document.querySelector("#reporter-dashboard-code").textContent = dashboard.reporter_profile?.reporter_code || "Reporter account";
     document.querySelector("#reporter-dashboard-avatar").textContent = identityName.slice(0, 1).toUpperCase();
     renderPage(activePage);
+    renderNotificationPopover();
+    if (new URLSearchParams(window.location.search).get("welcome") === "1") {
+      showDashboardMessage("Your Reporter access is active. Welcome to your Dashboard.");
+    }
   } catch (error) {
     page.replaceChildren(el("div", "reporter-dashboard-empty", error.message));
   }
@@ -142,6 +293,14 @@ function renderOverview(root) {
   const tasks = dashboardData.tasks || [];
   const calendar = dashboardData.calendar || [];
   const notifications = dashboardData.notifications || [];
+  const storyCount = (status) => {
+    const count = workspaceWorkflowCounts?.[status];
+    return Number.isSafeInteger(count) ? count : null;
+  };
+  const draftCount = storyCount("draft");
+  const reviewCount = storyCount("in_review");
+  const changesCount = storyCount("changes_requested");
+  const publishedCount = storyCount("published");
   const action = el("div", "reporter-dashboard-actions");
   const newStory = el("button", "reporter-dashboard-button primary", "New story");
   newStory.type = "button";
@@ -151,8 +310,8 @@ function renderOverview(root) {
 
   const grid = el("div", "reporter-dashboard-grid");
   grid.append(
-    metricCard(3, "Draft / active stories", workspaceArticlesError ? "—" : workspaceArticles.filter((article) => ["draft", "changes_requested", "submitted", "moderator_review", "editor_review"].includes(article.workflow_status)).length),
-    metricCard(3, "Published stories", workspaceArticlesError ? "—" : workspaceArticles.filter((article) => article.workflow_status === "published").length),
+    metricCard(3, "Draft / active stories", workspaceArticlesError || draftCount === null || reviewCount === null || changesCount === null ? "—" : draftCount + reviewCount + changesCount),
+    metricCard(3, "Published stories", workspaceArticlesError || publishedCount === null ? "—" : publishedCount),
     metricCard(3, "Open pitches", pitches.filter((pitch) => ["submitted", "draft"].includes(pitch.status)).length),
     metricCard(3, "Open tasks", tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled").length)
   );
@@ -167,6 +326,10 @@ function renderOverview(root) {
     assignmentCard.append(
       el("p", "", `${assignment.user_id ? "Active coverage assignment" : "No assignment"}`),
       statusPill("active"),
+      el("p", "reporter-dashboard-list-item", [
+        assignment.position_name,
+        [assignment.state_name, assignment.rto_code, assignment.location_name].filter(Boolean).join(" · ")
+      ].filter(Boolean).join(" · ") || "Assigned reporting area details are unavailable."),
       el("p", "reporter-dashboard-list-item", `Assignment from ${formatDate(assignment.effective_from)}. Review your territory and scheduled duties below.`)
     );
   } else {
@@ -175,10 +338,11 @@ function renderOverview(root) {
   grid.append(assignmentCard);
 
   const profileCard = card(4, "Reporter identity");
+  const authorityLetter = currentAuthorityLetter(status.credentials);
   profileCard.append(
     el("strong", "", dashboardData.reporter_profile?.reporter_code || "Reporter ID pending"),
-    el("p", "", status.active_authority ? "Authority letter acknowledged" : "Complete onboarding and authority acknowledgement."),
-    statusPill(status.application?.status || "subscriber")
+    el("p", "", authorityLetter ? "Current authority letter acknowledged" : "Authority letter needs review."),
+    statusPill(status.active_reporter_access ? "active" : status.application?.status || "subscriber")
   );
   grid.append(profileCard);
 
@@ -244,6 +408,10 @@ function renderAssignments(root) {
   const assignment = dashboardData.assignment;
   if (assignment) {
     assignmentCard.append(
+      el("p", "", [
+        assignment.position_name,
+        [assignment.state_name, assignment.rto_code, assignment.location_name].filter(Boolean).join(" · ")
+      ].filter(Boolean).join(" · ") || "Assigned reporting area details are unavailable."),
       el("p", "", `Effective from ${formatDate(assignment.effective_from)}${assignment.effective_to ? ` to ${formatDate(assignment.effective_to)}` : ""}.`),
       statusPill("active")
     );
@@ -327,12 +495,12 @@ function renderCalendar(root) {
   const calendarCard = card(12, "Next 30 days");
   const calendar = el("div", "reporter-dashboard-calendar");
   const events = dashboardData.calendar || [];
-  for (let index = 0; index < 14; index += 1) {
+  for (let index = 0; index < 30; index += 1) {
     const date = new Date();
     date.setDate(date.getDate() + index);
     const day = el("article", "reporter-dashboard-calendar-day");
     day.append(el("strong", "", date.toLocaleDateString("en-IN", { weekday: "short", day: "numeric" })));
-    events.filter((event) => new Date(event.starts_at).toISOString().slice(0, 10) === date.toISOString().slice(0, 10))
+    events.filter((event) => indiaDateKey(event.starts_at) === indiaDateKey(date))
       .forEach((event) => day.append(el("div", "reporter-dashboard-calendar-event", event.title)));
     calendar.append(day);
   }
@@ -378,24 +546,29 @@ function renderCalendar(root) {
 function renderAnalytics(root) {
   root.append(pageHeading("Performance", "Analytics", "Story volume, publication outcomes and engagement indicators."));
   const grid = el("div", "reporter-dashboard-grid");
-  const published = workspaceArticles.filter((article) => article.workflow_status === "published");
-  const inReview = workspaceArticles.filter((article) => ["submitted", "moderator_review", "editor_review"].includes(article.workflow_status));
+  const storyCounts = workspaceWorkflowCounts || {};
+  const exactCount = (status) => Number.isSafeInteger(storyCounts[status]) ? storyCounts[status] : "—";
   grid.append(
-    metricCard(3, "Published", workspaceArticlesError ? "—" : published.length),
-    metricCard(3, "In review", workspaceArticlesError ? "—" : inReview.length),
-    metricCard(3, "Changes requested", workspaceArticlesError ? "—" : workspaceArticles.filter((article) => article.workflow_status === "changes_requested").length),
-    metricCard(3, "Drafts", workspaceArticlesError ? "—" : workspaceArticles.filter((article) => article.workflow_status === "draft").length)
+    metricCard(3, "Published", workspaceArticlesError ? "—" : exactCount("published")),
+    metricCard(3, "In review", workspaceArticlesError ? "—" : exactCount("in_review")),
+    metricCard(3, "Changes requested", workspaceArticlesError ? "—" : exactCount("changes_requested")),
+    metricCard(3, "Drafts", workspaceArticlesError ? "—" : exactCount("draft"))
   );
   const chartCard = card(8, "Monthly publication trend");
   const chart = el("div", "reporter-dashboard-chart");
-  for (let index = 0; index < 12; index += 1) {
-    const monthCount = published.filter((article) => new Date(article.published_at || article.updated_at).getMonth() === index).length;
+  const publishedByMonth = dashboardData.story_analytics?.published_by_month || [];
+  const maxMonthlyCount = Math.max(1, ...publishedByMonth.map((month) => Number(month.count) || 0));
+  publishedByMonth.forEach((month) => {
+    const monthColumn = el("div", "reporter-dashboard-chart-month");
+    const monthCount = Number(month.count) || 0;
     const bar = el("span", "reporter-dashboard-chart-bar");
-    bar.style.height = `${Math.max(8, monthCount * 24)}px`;
-    bar.title = `${monthCount} stories`;
-    chart.append(bar);
-  }
+    bar.style.height = `${Math.max(8, (monthCount / maxMonthlyCount) * 145)}px`;
+    bar.title = `${month.label}: ${monthCount} stories`;
+    monthColumn.append(bar, el("small", "", month.label));
+    chart.append(monthColumn);
+  });
   if (workspaceArticlesError) chartCard.append(el("div", "reporter-dashboard-empty", `Story analytics could not be loaded: ${workspaceArticlesError}`));
+  else if (!publishedByMonth.length) chartCard.append(el("div", "reporter-dashboard-empty", "No publication history is available."));
   else chartCard.append(chart);
   grid.append(chartCard);
   const outcomesCard = card(4, "Latest outcomes");
@@ -442,7 +615,7 @@ function renderDocuments(root) {
     el("a", "reporter-dashboard-button", "Open Reporter account"),
     el("p", "", "Accepted agreement receipts and the current Reporter job agreement are available from your Reporter account.")
   );
-  agreementCard.querySelector("a").href = "/reporter";
+  agreementCard.querySelector("a").href = "/reporter?manage=1";
   grid.append(agreementCard);
   root.append(grid);
 }
@@ -515,14 +688,38 @@ function renderTraining(root) {
   training.forEach((entry) => {
     const item = card(6, entry.training.title);
     item.append(el("p", "", entry.training.description || "Chowk training module"));
-    item.append(statusPill(entry.completion ? "Completed" : entry.training.is_required ? "Required" : "Optional"));
-    if (!entry.completion) {
-      const complete = el("button", "reporter-dashboard-button primary", "Mark completed");
+    if (entry.training.content_text) item.append(el("p", "", entry.training.content_text));
+    if (entry.training.content_url) {
+      const material = el("a", "reporter-dashboard-button", "Open training material");
+      material.href = entry.training.content_url;
+      material.target = "_blank";
+      material.rel = "noopener noreferrer";
+      item.append(material);
+    }
+    const completionExpired = Boolean(
+      entry.completion?.expires_at
+      && new Date(entry.completion.expires_at).getTime() < Date.now()
+    );
+    const completed = Boolean(entry.completion) && !completionExpired;
+    item.append(statusPill(completed ? "Completed" : entry.training.is_required ? "Required" : "Optional"));
+    if (completionExpired) item.append(el("p", "", "Your completion has expired; review and attest again."));
+    if (!completed) {
+      const attestation = el("label", "reporter-dashboard-check");
+      const confirmed = document.createElement("input");
+      confirmed.type = "checkbox";
+      confirmed.required = true;
+      attestation.append(confirmed, el("span", "", "I confirm that I completed this training."));
+      const complete = el("button", "reporter-dashboard-button primary", completionExpired ? "Confirm again" : "Confirm completion");
       complete.type = "button";
+      complete.disabled = true;
+      confirmed.addEventListener("change", () => { complete.disabled = !confirmed.checked; });
       complete.addEventListener("click", async () => {
         complete.disabled = true;
         try {
-          await dashboardRequest("/api/reporter/dashboard/training", "POST", { training_id: entry.training.id });
+          await dashboardRequest("/api/reporter/dashboard/training", "POST", {
+            training_id: entry.training.id,
+            attested: confirmed.checked
+          });
           showDashboardMessage("Training completion recorded.", false);
           await loadDashboard();
         } catch (error) {
@@ -530,7 +727,7 @@ function renderTraining(root) {
           complete.disabled = false;
         }
       });
-      item.append(complete);
+      item.append(attestation, complete);
     } else {
       item.append(el("p", "", `Completed ${formatDate(entry.completion.completed_at)}${entry.completion.certificate_reference ? ` · ${entry.completion.certificate_reference}` : ""}`));
     }
@@ -545,7 +742,40 @@ function renderSupport(root) {
   const ticketCard = card(7, "Support tickets");
   const tickets = dashboardData.tickets || [];
   if (!tickets.length) ticketCard.append(el("div", "reporter-dashboard-empty", "No support tickets."));
-  else tickets.forEach((ticket) => ticketCard.append(listItem(ticket.subject, ticket.description, statusPill(ticket.status))));
+  else tickets.forEach((entry) => {
+    const ticket = entry.ticket || entry;
+    const row = listItem(ticket.subject, ticket.description, statusPill(ticket.status));
+    (entry.messages || []).forEach((message) => {
+      row.append(listItem(
+        message.is_admin ? "Support team" : "You",
+        message.message,
+        formatDate(message.created_at)
+      ));
+    });
+    if (ticket.status !== "closed") {
+      const replyForm = el("form", "reporter-dashboard-form");
+      const reply = field("Reply", "message", "textarea", "", { required: true, full: true });
+      const send = el("button", "reporter-dashboard-button", "Send reply");
+      send.type = "submit";
+      replyForm.append(reply.wrapper, send);
+      replyForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        send.disabled = true;
+        try {
+          await dashboardRequest(`/api/reporter/dashboard/support/${ticket.id}/reply`, "POST", {
+            message: reply.control.value
+          });
+          showDashboardMessage("Support reply sent.", false);
+          await loadDashboard();
+        } catch (error) {
+          showDashboardMessage(error.message, true);
+          send.disabled = false;
+        }
+      });
+      row.append(replyForm);
+    }
+    ticketCard.append(row);
+  });
   grid.append(ticketCard);
 
   const formCard = card(5, "Create ticket");
@@ -624,7 +854,11 @@ function renderSafety(root) {
   const historyCard = card(6, "Check-in history");
   const safety = dashboardData.safety || [];
   if (!safety.length) historyCard.append(el("div", "reporter-dashboard-empty", "No safety check-ins."));
-  else safety.forEach((item) => historyCard.append(listItem(item.location_text || "Location not provided", item.note || "No note", statusPill(item.status))));
+  else safety.forEach((item) => historyCard.append(listItem(
+    item.location_text || "Location not provided",
+    [item.note, item.reviewer_note ? `Admin follow-up: ${item.reviewer_note}` : ""].filter(Boolean).join(" · ") || "No note",
+    statusPill(item.status)
+  )));
   grid.append(historyCard);
   root.append(grid);
 }
@@ -638,6 +872,8 @@ function renderProfile(root) {
   const language = field("Preferred language", "preferred_language", "text", profile.preferred_language || "", { full: true });
   const availability = field("Availability note", "availability_note", "textarea", profile.availability_note || "", { full: true });
   const slug = field("Public profile slug", "public_profile_slug", "text", profile.public_profile_slug || "", { placeholder: "for-example-name" });
+  slug.control.pattern = "[a-z0-9]+(?:-[a-z0-9]+)*";
+  slug.control.maxLength = 80;
   const bio = field("Public bio", "public_bio", "textarea", profile.public_bio || "", { full: true });
   form.append(language.wrapper, availability.wrapper, slug.wrapper, bio.wrapper);
   [
@@ -674,6 +910,8 @@ function renderProfile(root) {
         public_profile_enabled: values.has("public_profile_enabled"),
         emergency_safety_opt_in: values.has("emergency_safety_opt_in")
       });
+      profileLink.href = `/reporters/${encodeURIComponent(slug.control.value.trim())}`;
+      profileLink.hidden = !values.has("public_profile_enabled") || !slug.control.value.trim();
       showDashboardMessage("Preferences saved.", false);
       await loadDashboard();
     } catch (error) {
@@ -691,7 +929,7 @@ function renderProfile(root) {
     el("p", "", "For credentials and assignment changes, use the Reporter account page.")
   );
   const accountLink = el("a", "reporter-dashboard-button", "Open Reporter account");
-  accountLink.href = "/reporter";
+  accountLink.href = "/reporter?manage=1";
   identityCard.append(accountLink);
   grid.append(identityCard);
   root.append(grid);
@@ -749,22 +987,78 @@ window.addEventListener("hashchange", () => {
   if (dashboardData && dashboardPages.includes(page) && page !== activePage) renderPage(page);
 });
 
-function setupNotifications() {
-  const button = document.querySelector("#reporter-dashboard-notifications");
-  const popover = el("aside", "reporter-dashboard-notification-popover");
-  popover.hidden = true;
-  popover.append(el("h2", "", "Notifications"));
+function renderNotificationPopover() {
+  if (!notificationPopover) return;
+  notificationPopover.replaceChildren(el("h2", "", "Notifications"));
   const notifications = dashboardData?.notifications || [];
-  if (!notifications.length) popover.append(el("div", "reporter-dashboard-empty", "You are all caught up."));
-  else notifications.forEach((item) => popover.append(listItem(item.title, item.message, formatDate(item.created_at))));
-  document.body.append(popover);
-  button.addEventListener("click", () => {
-    popover.hidden = !popover.hidden;
-  });
-  document.addEventListener("click", (event) => {
-    if (!popover.contains(event.target) && event.target !== button) popover.hidden = true;
+  if (!notifications.length) notificationPopover.append(el("div", "reporter-dashboard-empty", "You are all caught up."));
+  else notifications.forEach((item) => {
+    const row = listItem(item.title, item.message, formatDate(item.created_at));
+    const actions = el("div", "reporter-dashboard-notification-actions");
+    if (!item.is_read) {
+      const markRead = el("button", "reporter-dashboard-notification-action", "Mark read");
+      markRead.type = "button";
+      markRead.addEventListener("click", async () => {
+        markRead.disabled = true;
+        try {
+          await dashboardRequest(`/api/workspace/notifications/${item.id}/read`, "POST", {});
+          item.is_read = true;
+          renderNotificationPopover();
+          document.querySelector("#reporter-dashboard-story-workspace").contentWindow?.postMessage(
+            { type: "reporter-notifications-changed" },
+            window.location.origin
+          );
+        } catch (error) {
+          showDashboardMessage(error.message, true);
+          markRead.disabled = false;
+        }
+      });
+      actions.append(markRead);
+    }
+    if (item.article_id) {
+      const openStory = el("button", "reporter-dashboard-notification-action", "View story");
+      openStory.type = "button";
+      openStory.addEventListener("click", () => {
+        renderPage("stories");
+        const frame = document.querySelector("#reporter-dashboard-story-workspace");
+        const open = () => frame.contentWindow?.postMessage(
+          { type: "reporter-open-story", storyId: Number(item.article_id) },
+          window.location.origin
+        );
+        if (frame.dataset.loaded === "true" && frame.contentDocument?.readyState === "complete") open();
+        else frame.addEventListener("load", open, { once: true });
+        notificationPopover.hidden = true;
+      });
+      actions.append(openStory);
+    }
+    if (actions.childElementCount) row.append(actions);
+    notificationPopover.append(row);
   });
 }
+
+function setupNotifications() {
+  const button = document.querySelector("#reporter-dashboard-notifications");
+  notificationPopover = el("aside", "reporter-dashboard-notification-popover");
+  notificationPopover.hidden = true;
+  renderNotificationPopover();
+  document.body.append(notificationPopover);
+  button.addEventListener("click", () => {
+    notificationPopover.hidden = !notificationPopover.hidden;
+  });
+  document.addEventListener("click", (event) => {
+    if (!notificationPopover.contains(event.target) && event.target !== button) notificationPopover.hidden = true;
+  });
+}
+
+window.addEventListener("message", (event) => {
+  const frame = document.querySelector("#reporter-dashboard-story-workspace");
+  if (event.origin !== window.location.origin || event.source !== frame.contentWindow) return;
+  if (event.data?.type === "reporter-notifications-changed") {
+    void loadDashboard();
+  } else if (event.data?.type === "reporter-session-expired") {
+    window.location.replace("/auth?mode=login&next=%2Fworkspace");
+  }
+});
 
 document.querySelectorAll(".reporter-dashboard-nav-item").forEach((button) => {
   button.addEventListener("click", () => {

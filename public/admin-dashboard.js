@@ -646,6 +646,28 @@ function updateAdminNotificationWorkerStatus(health) {
     const intervalMinutes = Math.round(Number(worker.interval_seconds) / 60) || 5;
     status.textContent = `Stale-review checks need attention; retrying every ${intervalMinutes} minutes · last success: ${lastSuccess} · consecutive failures: ${worker.consecutive_failures || 0}.`;
   }
+  const taskWorker = health?.reporter_task_reminders;
+  if (taskWorker?.consecutive_failures) {
+    status.classList.add("is-warning");
+    status.textContent += ` Overdue Reporter reminders are failing (${taskWorker.consecutive_failures} consecutive failure(s)).`;
+  } else if (taskWorker?.last_success_at) {
+    status.textContent += ` Overdue Reporter reminders checked ${new Date(taskWorker.last_success_at).toLocaleString()}.`;
+  }
+  const reporterDelivery = health?.reporter_delivery;
+  if (reporterDelivery) {
+    const unavailableChannels = [
+      reporterDelivery.email_configured ? "" : "SMTP email",
+      reporterDelivery.sms_configured ? "" : "Twilio SMS"
+    ].filter(Boolean);
+    if (unavailableChannels.length) {
+      status.classList.add("is-warning");
+      status.textContent += ` Reporter notifications waiting for configuration: ${unavailableChannels.join(", ")}.`;
+    }
+    if (reporterDelivery.last_error_at) {
+      status.classList.add("is-warning");
+      status.textContent += ` Reporter delivery failures recorded: ${reporterDelivery.failed || 0}; latest ${new Date(reporterDelivery.last_error_at).toLocaleString()}.`;
+    }
+  }
 }
 
 function refreshAdminReviewQueue(section) {
@@ -765,7 +787,10 @@ async function loadAdminNotifications() {
   try {
     const result = await apiRequest("admin/notifications");
     adminNotificationRealtimeAvailable = result.realtime_available === true;
-    updateAdminNotificationWorkerStatus(result.delivery_health);
+    updateAdminNotificationWorkerStatus({
+      ...(result.delivery_health || {}),
+      reporter_delivery: result.reporter_delivery_health
+    });
     applyAdminQueueVersions(result.data?.queue_versions);
     if (adminNotificationRealtimeAvailable && !adminNotificationEventSource
         && typeof EventSource === "function") {
@@ -1331,6 +1356,277 @@ async function loadConfigurationPage(requestedSection = "configurations") {
   content.replaceChildren(root);
 }
 
+function reporterOperationPanel(root, title, rows, emptyText, renderRow) {
+  const panel = makeElement("section", "admin-panel");
+  const heading = makeElement("div", "admin-panel-heading");
+  heading.append(makeElement("h2", "", title), makeElement("span", "", `${rows.length} open`));
+  panel.append(heading);
+  if (!rows.length) panel.append(makeElement("p", "admin-empty", emptyText));
+  else rows.forEach((row) => panel.append(renderRow(row)));
+  root.append(panel);
+}
+
+function reporterOperationNote(value = "") {
+  const input = document.createElement("textarea");
+  input.className = "admin-operation-note";
+  input.maxLength = 2000;
+  input.rows = 2;
+  input.placeholder = "Reviewer note (optional)";
+  input.value = value || "";
+  return input;
+}
+
+function reporterOperationButton(label, handler, className = "admin-secondary-button") {
+  const button = makeElement("button", className, label);
+  button.type = "button";
+  button.addEventListener("click", handler);
+  return button;
+}
+
+function openReporterTrainingDialog(training, refresh) {
+  const current = training || {
+    title: "", description: "", training_type: "compliance", is_required: false,
+    expires_at: "", content_url: "", content_text: "", is_active: true
+  };
+  openFormDialog(
+    training ? "Edit Reporter training" : "Add Reporter training",
+    "Publish a short text lesson or a secure HTTPS training resource. Completion is recorded only after the Reporter confirms they completed it.",
+    (form) => {
+      addField(form, "Training title", "title", "text", current.title, { minLength: 2, maxLength: 160 });
+      addField(form, "Description", "description", "text", current.description, { required: false, maxLength: 1000 });
+      const typeField = makeElement("label", "admin-form-field");
+      typeField.append(makeElement("span", "", "Training category"));
+      const type = document.createElement("select");
+      type.name = "training_type";
+      ["compliance", "ethics", "safety", "systems", "editorial", "legal"].forEach((value) =>
+        type.append(new Option(value.replaceAll("_", " "), value, false, value === current.training_type))
+      );
+      typeField.append(type);
+      form.append(typeField);
+      addField(form, "Expires on", "expires_at", "date", current.expires_at?.slice(0, 10), { required: false });
+      addField(form, "Material link (HTTPS)", "content_url", "url", current.content_url, { required: false, maxLength: 2000 });
+      const materialField = makeElement("label", "admin-form-field");
+      materialField.append(makeElement("span", "", "Training material text"));
+      const material = document.createElement("textarea");
+      material.name = "content_text";
+      material.maxLength = 100000;
+      material.rows = 8;
+      material.value = current.content_text || "";
+      materialField.append(material);
+      form.append(materialField);
+      [
+        ["is_required", "Required training", current.is_required === true],
+        ["is_active", "Publish to Reporters", current.is_active !== false]
+      ].forEach(([name, label, checked]) => {
+        const field = makeElement("label", "admin-form-field admin-check-field");
+        const checkbox = document.createElement("input");
+        checkbox.name = name;
+        checkbox.type = "checkbox";
+        checkbox.checked = checked;
+        field.append(checkbox, makeElement("span", "", label));
+        form.append(field);
+      });
+    },
+    async (values) => {
+      await apiRequest("admin/reporter-operations/training", "POST", {
+        id: current.id || null,
+        title: String(values.get("title") || "").trim(),
+        description: String(values.get("description") || "").trim(),
+        training_type: values.get("training_type"),
+        expires_at: values.get("expires_at") || null,
+        content_url: String(values.get("content_url") || "").trim(),
+        content_text: String(values.get("content_text") || ""),
+        is_required: values.has("is_required"),
+        is_active: values.has("is_active")
+      });
+      await refresh();
+    },
+    "Save training"
+  );
+}
+
+function renderReporterOperations(data) {
+  const root = makeElement("div", "admin-section");
+  addHeading(
+    root,
+    "REPORTER OPERATIONS",
+    "Reporter operations",
+    "Review pitches, leave and expense claims, reply to support tickets, assign tasks and publish training. Restricted to administrators."
+  );
+  const refresh = () => loadSection("reporter-operations");
+  const actions = pageActions(root);
+  const assignTask = reporterOperationButton("Assign task", () => {
+    const reporters = data.reporters || [];
+    if (!reporters.length) {
+      void showAdminMessage("No active Reporters", "An active Reporter account is required before assigning a task.");
+      return;
+    }
+    openFormDialog(
+      "Assign Reporter task",
+      "Reporters who opted in to overdue safety reminders receive one reminder after this task becomes overdue.",
+      (form) => {
+        const reporterField = makeElement("label", "admin-form-field");
+        reporterField.append(makeElement("span", "", "Reporter"));
+        const select = document.createElement("select");
+        select.name = "user_id";
+        select.required = true;
+        reporters.forEach((reporter) => select.append(new Option(
+          `${reporter.name || reporter.email} · ${reporter.reporter_code || reporter.email}${reporter.preferred_language ? ` · ${reporter.preferred_language}` : ""}`,
+          reporter.user_id
+        )));
+        reporterField.append(select);
+        form.append(reporterField);
+        const availability = makeElement("p", "admin-dialog-help");
+        const showAvailability = () => {
+          const reporter = reporters.find((item) => item.user_id === select.value);
+          const periods = (reporter?.availability || []).map((period) =>
+            `${formatDate(period.available_from)}–${formatDate(period.available_until)}${period.note ? ` (${period.note})` : ""}`
+          );
+          availability.textContent = [
+            reporter?.availability_note ? `Note: ${reporter.availability_note}` : "",
+            periods.length ? `Availability: ${periods.join(" · ")}` : "No upcoming availability periods recorded."
+          ].filter(Boolean).join(" · ");
+        };
+        select.addEventListener("change", showAvailability);
+        showAvailability();
+        form.append(availability);
+        addField(form, "Task title", "title", "text", "", { minLength: 3, maxLength: 200 });
+        addField(form, "Due date", "due_at", "datetime-local", "", { required: false });
+        const detailsField = makeElement("label", "admin-form-field");
+        detailsField.append(makeElement("span", "", "Task details"));
+        const details = document.createElement("textarea");
+        details.name = "description";
+        details.maxLength = 4000;
+        details.rows = 4;
+        detailsField.append(details);
+        form.append(detailsField);
+      },
+      async (values) => {
+        await apiRequest("admin/reporter-operations/tasks", "POST", {
+          user_id: values.get("user_id"),
+          title: String(values.get("title") || "").trim(),
+          description: String(values.get("description") || "").trim(),
+          due_at: values.get("due_at") ? new Date(values.get("due_at")).toISOString() : null
+        });
+        await refresh();
+      },
+      "Assign task"
+    );
+  });
+  const addTraining = reporterOperationButton("Add training", () => openReporterTrainingDialog(null, refresh));
+  actions.append(assignTask, addTraining);
+
+  const reviewRow = (kind, item, heading, detail, statuses) => {
+    const row = makeElement("article", "admin-reporter-operation");
+    row.append(makeElement("h3", "", heading));
+    row.append(makeElement("p", "", detail));
+    const note = reporterOperationNote(item.editorial_note || item.reviewer_note);
+    const controls = makeElement("div", "admin-row-actions");
+    statuses.forEach(([label, status, style]) => controls.append(reporterOperationButton(label, () =>
+      runAction(() => apiRequest("admin/reporter-operations/review", "POST", {
+        kind, id: item.id, status, note: note.value
+      }), refresh), style)));
+    row.append(note, controls);
+    return row;
+  };
+  reporterOperationPanel(root, "Pitches awaiting review", data.pitches || [], "No pitches are waiting for review.", (item) =>
+    reviewRow("pitch", item, item.title, `${item.reporter_name || "Reporter"} · ${item.reporter_code || item.reporter_email || "—"} · ${formatDate(item.submitted_at)}\n${item.summary}`, [
+      ["Approve", "approved", "admin-primary-button"], ["Reject", "rejected", "admin-secondary-button"]
+    ])
+  );
+  reporterOperationPanel(root, "Leave requests", data.leave || [], "No leave requests are waiting for review.", (item) =>
+    reviewRow("leave", item, `${item.reporter_name || "Reporter"} · ${formatDate(item.leave_from)} – ${formatDate(item.leave_until)}`, `${item.reporter_code || item.reporter_email || "—"} · ${item.reason}`, [
+      ["Approve", "approved", "admin-primary-button"], ["Reject", "rejected", "admin-secondary-button"]
+    ])
+  );
+  reporterOperationPanel(root, "Expense claims", data.expenses || [], "No expense claims need action.", (item) =>
+    reviewRow("expense", item, `${item.reporter_name || "Reporter"} · ${item.category} · ${new Intl.NumberFormat("en-IN", {
+      style: "currency", currency: /^[A-Z]{3}$/.test(String(item.currency || "").toUpperCase())
+        ? String(item.currency).toUpperCase()
+        : "INR"
+    }).format(Number(item.amount) || 0)}`, `${item.reporter_code || item.reporter_email || "—"} · ${formatDate(item.expense_date)} · ${item.description}\nCurrent state: ${item.status}`, item.status === "submitted"
+      ? [["Approve", "approved", "admin-primary-button"], ["Reject", "rejected", "admin-secondary-button"]]
+      : [["Mark paid", "paid", "admin-primary-button"]]
+    )
+  );
+  reporterOperationPanel(root, "Safety check-ins needing review", data.safety || [], "No unreviewed safety alerts.", (item) => {
+    const row = makeElement("article", "admin-reporter-operation admin-reporter-safety-alert");
+    row.append(makeElement("h3", "", `${item.status.replaceAll("_", " ")} · ${item.reporter_name || "Reporter"}`));
+    row.append(makeElement("p", "", `${item.reporter_email || "—"} · ${formatDate(item.created_at)} · ${item.location_text || "Location not provided"}\n${item.note || "No safety note provided."}`));
+    const response = reporterOperationNote();
+    response.required = true;
+    response.minLength = 2;
+    response.placeholder = "Record the response or follow-up taken";
+    row.append(response, reporterOperationButton("Acknowledge & record response", () => runAction(
+      () => apiRequest("admin/reporter-operations/review", "POST", {
+        kind: "safety", id: item.id, status: "reviewed", note: response.value
+      }),
+      refresh
+    ), "admin-primary-button"));
+    return row;
+  });
+
+  reporterOperationPanel(root, "Support tickets", data.tickets || [], "No support tickets are waiting for a response.", (ticket) => {
+    const row = makeElement("article", "admin-reporter-operation");
+    row.append(makeElement("h3", "", `${ticket.subject} · ${ticket.priority}`));
+    row.append(makeElement("p", "", `${ticket.reporter_name || "Reporter"} · ${ticket.reporter_email || "—"} · ${ticket.category}\n${ticket.description}`));
+    (ticket.messages || []).forEach((message) => row.append(makeElement(
+      "p", "admin-support-message",
+      `${message.is_admin ? "Admin" : message.sender_name || "Reporter"} · ${formatDate(message.created_at)}: ${message.message}`
+    )));
+    const message = reporterOperationNote();
+    message.rows = 3;
+    message.placeholder = "Reply (required when returning this ticket to the Reporter)";
+    const statusField = makeElement("label", "admin-form-field");
+    statusField.append(makeElement("span", "", "Ticket status"));
+    const status = document.createElement("select");
+    [["waiting", "Reply to Reporter"], ["resolved", "Resolved"], ["closed", "Closed"]].forEach(([value, label]) =>
+      status.append(new Option(label, value, false, value === "waiting"))
+    );
+    statusField.append(status);
+    const send = reporterOperationButton("Send reply & update", () => {
+      if (status.value === "waiting" && message.value.trim().length < 2) {
+        void showAdminMessage("Reply required", "Enter a reply before returning the ticket to the Reporter.");
+        return;
+      }
+      runAction(
+        () => apiRequest(`admin/reporter-operations/tickets/${ticket.id}/reply`, "POST", {
+          message: message.value, status: status.value
+        }),
+        refresh
+      );
+    }, "admin-primary-button");
+    row.append(message, statusField, send);
+    return row;
+  });
+  reporterOperationPanel(root, "Active Reporter tasks", data.tasks || [], "No active tasks assigned.", (task) => {
+    const row = makeElement("article", "admin-reporter-operation");
+    row.append(makeElement("h3", "", task.title));
+    row.append(makeElement("p", "", `${task.reporter_name || task.reporter_email || "Reporter"} · ${task.status} · Due ${formatDate(task.due_at)}`));
+    if (task.description) row.append(makeElement("p", "", task.description));
+    return row;
+  });
+  reporterOperationPanel(root, "Failed notification deliveries", data.delivery_failures || [], "No failed Reporter notifications.", (delivery) => {
+    const row = makeElement("article", "admin-reporter-operation");
+    row.append(makeElement("h3", "", `${delivery.channel.toUpperCase()} · ${delivery.title}`));
+    row.append(makeElement("p", "", `${delivery.reporter_email || "Reporter"} · ${delivery.attempts} attempts · ${formatDate(delivery.created_at)}\n${delivery.last_error || "No failure detail recorded."}`));
+    row.append(reporterOperationButton("Retry delivery", () => runAction(
+      () => apiRequest(`admin/reporter-operations/deliveries/${delivery.id}/retry`, "POST", {}),
+      refresh
+    ), "admin-primary-button"));
+    return row;
+  });
+  reporterOperationPanel(root, "Published Reporter training", data.training || [], "No active training materials are published.", (training) => {
+    const row = makeElement("article", "admin-reporter-operation");
+    row.append(makeElement("h3", "", training.title));
+    row.append(makeElement("p", "", `${training.training_type} · ${training.is_required ? "Required" : "Optional"}${training.expires_at ? ` · Expires ${formatDate(training.expires_at)}` : ""}`));
+    if (training.description) row.append(makeElement("p", "", training.description));
+    row.append(reporterOperationButton("Edit material", () => openReporterTrainingDialog(training, refresh)));
+    return row;
+  });
+  content.replaceChildren(root);
+}
+
 async function loadSection(section) {
   document.body.classList.remove("admin-hr-theme");
   const loadVersion = ++sectionLoadVersion;
@@ -1379,6 +1675,17 @@ async function loadSection(section) {
 
   if (section === "settings") {
     renderSettings();
+    return;
+  }
+
+  if (section === "reporter-operations") {
+    try {
+      const result = await apiRequest("admin/reporter-operations");
+      if (loadVersion !== sectionLoadVersion) return;
+      renderReporterOperations(unwrapData(result) || {});
+    } catch (error) {
+      if (loadVersion === sectionLoadVersion) showPageError(error.message, () => void loadSection(section));
+    }
     return;
   }
 

@@ -163,6 +163,10 @@ test("authority acknowledgement tells applicants the exact account name to type"
   assert.match(reporter, /profile has no saved full name/);
 });
 
+test("primary reporter dashboard links retain high-contrast text inside action rows", () => {
+  assert.match(reporterCss, /\.reporter-credential-actions a\.reporter-button:not\(\.secondary\)\s*\{[^}]*color:\s*#111827;/);
+});
+
 test("public credential status follows current reporter access and does not expose emergency details", () => {
   assert.match(optionalReporterOtpMigration, /chowk_user_has_active_reporter_assignment/);
   assert.doesNotMatch(optionalReporterOtpMigration, /chowk_reporter_mobile_is_verified/);

@@ -1,3 +1,6 @@
+const embeddedReporterDashboard = new URLSearchParams(window.location.search).get("embedded") === "reporter";
+if (embeddedReporterDashboard) document.body.classList.add("workspace-embedded");
+
 const workspaceMessage = document.querySelector("#workspace-message");
 const queue = document.querySelector("#workspace-queue");
 const storyDialog = document.querySelector("#story-dialog");
@@ -46,7 +49,7 @@ const uploadedMediaPaths = new Set();
 
 const roleContent = {
   reporter: {
-    eyebrow: "REPORTER DESK",
+    eyebrow: "REPORTER DASHBOARD · STORIES",
     heading: "Your story submissions",
     description: "Write drafts, submit stories for review, restore withdrawn drafts, and follow editorial feedback.",
     queue: "My stories",

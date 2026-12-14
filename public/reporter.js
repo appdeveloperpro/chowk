@@ -139,7 +139,7 @@ function setReporterIntro(application, reporter, activeAccess) {
     heading.textContent = "Your reporter dashboard";
     copy.textContent = "Manage onboarding, view your credentials and submitted documents, follow application status, and open your full newsroom workspace.";
   } else if (application || reporter) {
-    eyebrow.textContent = "NEWSROOM · REPORTER DESK";
+    eyebrow.textContent = "REPORTER ACCOUNT";
     heading.textContent = "Your reporter application";
     copy.textContent = "Track review progress, complete requested updates, accept the current Reporter job agreement and acknowledge your authority letter. SMS mobile verification is optional.";
   }
@@ -2503,9 +2503,9 @@ function renderStatus() {
     const actions = element("div", "reporter-credential-actions");
     const reporterHub = element("a", "reporter-button", "Open Reporter dashboard");
     reporterHub.href = "/reporter/dashboard";
-    const deskLink = element("a", "reporter-button secondary", "Open full newsroom workspace");
-    deskLink.href = "/workspace";
-    actions.append(reporterHub, deskLink);
+    const storiesLink = element("a", "reporter-button secondary", "Open My stories");
+    storiesLink.href = "/reporter/dashboard#stories";
+    actions.append(reporterHub, storiesLink);
     statusPanel.append(actions);
   }
   if (application) {

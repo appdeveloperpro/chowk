@@ -15,7 +15,13 @@ const prisma = read("../prisma/schema.prisma");
 test("Reporter SaaS dashboard has a complete route and modern navigation", () => {
   assert.match(server, /\/reporter\/dashboard/);
   assert.match(server, /reporter-dashboard\.html/);
+  assert.match(html, /class="workspace-shell reporter-dashboard-shell"/);
+  assert.match(html, /class="workspace-sidebar reporter-dashboard-sidebar"/);
   assert.match(html, /data-page="overview"/);
+  assert.match(html, /data-page="stories"/);
+  assert.match(html, /id="reporter-dashboard-stories"/);
+  assert.match(html, /id="reporter-dashboard-story-workspace"/);
+  assert.match(html, /id="reporter-dashboard-sign-out"/);
   assert.match(html, /data-page="assignments"/);
   assert.match(html, /data-page="analytics"/);
   assert.match(html, /data-page="documents"/);
@@ -25,6 +31,14 @@ test("Reporter SaaS dashboard has a complete route and modern navigation", () =>
   assert.match(html, /data-page="safety"/);
   assert.match(css, /@media \(max-width: 720px\)/);
   assert.match(reporter, /Open Reporter dashboard/);
+});
+
+test("Reporter dashboard cards have defined desktop and responsive grid spans", () => {
+  assert.match(css, /\.reporter-dashboard-span-7\s*\{\s*grid-column:\s*span 7;/);
+  assert.match(css, /\.reporter-dashboard-span-5\s*\{\s*grid-column:\s*span 5;/);
+  assert.match(css, /@media \(max-width: 980px\)[\s\S]*?\.reporter-dashboard-span-7, \.reporter-dashboard-span-5[^}]*grid-column: span 6/);
+  assert.match(css, /@media \(max-width: 720px\)[\s\S]*?\.reporter-dashboard-span-7, \.reporter-dashboard-span-5[^}]*grid-column: span 12/);
+  assert.equal((dashboard.match(/card\((?:7|5),/g) || []).length, 6);
 });
 
 test("Reporter SaaS migration defines operational models and secure RPCs", () => {
@@ -82,8 +96,12 @@ test("Reporter SaaS APIs cover dashboard, profile, pitches, availability, financ
   assert.match(dashboard, /renderSupport/);
   assert.match(dashboard, /renderSafety/);
   assert.match(dashboard, /renderProfile/);
+  assert.match(dashboard, /storiesFrame\.src = `\/workspace\?\$\{workspaceQuery\}`/);
+  assert.match(dashboard, /storiesFrame\.dataset\.loaded = "true"/);
+  assert.match(dashboard, /window\.addEventListener\("hashchange"/);
   assert.match(dashboard, /workspaceArticlesError = articlesResult\.error/);
   assert.match(dashboard, /Story data unavailable/);
+  assert.match(reporter, /Open My stories/);
 });
 
 test("Prisma exposes Reporter SaaS operational models", () => {

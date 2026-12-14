@@ -9,9 +9,12 @@ const styles = read("../public/workspace.css");
 const workspace = read("../public/workspace.js");
 const server = read("../src/server.js");
 const reporterMediaMigration = read("../supabase/migrations/0127_reporter_owned_newsroom_media.sql");
+const reporterCoverageMigration = read("../supabase/migrations/0131_reporter_rto_workspace_coverage.sql");
 const workspaceListStart = server.indexOf('if (requestUrl.pathname === "/api/workspace/articles" && request.method === "GET")');
 const workspaceCreateStart = server.indexOf('if (request.method === "POST" && requestUrl.pathname === "/api/workspace/articles")', workspaceListStart);
 const workspaceListRoute = server.slice(workspaceListStart, workspaceCreateStart);
+const workspacePageRouteStart = server.indexOf('if (pathname === "/workspace")');
+const workspacePageRoute = server.slice(workspacePageRouteStart);
 
 test("Reporter workspace review metrics cover the complete review lifecycle", () => {
   assert.match(server, /\["in_review", "in\.\(submitted,moderator_review,editor_review\)"\]/);
@@ -34,6 +37,10 @@ test("Reporter workspace story queues paginate and defer full story details", ()
   assert.match(html, /Search story titles, summaries, and content/);
 });
 
+test("Reporter story list accepts an omitted optional search parameter", () => {
+  assert.match(workspaceListRoute, /String\(storyId === null \? requestUrl\.searchParams\.get\("q"\) \|\| "" : ""\)/);
+});
+
 test("Reporter workspace prevents accidental draft loss and uses in-app workflow dialogs", () => {
   assert.match(workspace, /storyHasUnsavedChanges/);
   assert.match(workspace, /Discard unsaved story changes\?/);
@@ -53,6 +60,15 @@ test("Reporter workspace improves navigation, private notes, and recovery states
   assert.match(html, /aria-current="page"/);
   assert.match(styles, /workspace-pagination/);
   assert.match(styles, /@media \(max-width: 600px\)/);
+});
+
+test("Reporter story workspace is integrated into the single dashboard shell", () => {
+  assert.match(workspace, /embeddedReporterDashboard = new URLSearchParams\(window\.location\.search\)\.get\("embedded"\) === "reporter"/);
+  assert.match(workspace, /REPORTER DASHBOARD · STORIES/);
+  assert.match(styles, /\.workspace-embedded \.workspace-sidebar/);
+  assert.match(workspacePageRoute, /workspaceRole === "reporter" && requestUrl\.searchParams\.get\("embedded"\) !== "reporter"/);
+  assert.match(workspacePageRoute, /Location: destination/);
+  assert.match(workspacePageRoute, /serveStatic\(response, "\/workspace\.html"\)/);
 });
 
 test("Reporter-owned media can be uploaded and reused without media-management privileges", () => {
@@ -79,6 +95,16 @@ test("Story creation is blocked until an eligible reporting location is assigned
   assert.match(workspace, /createButton\.disabled = needsCoverage/);
   assert.match(html, /id="workspace-create-help"/);
   assert.match(workspace, /active reporting location is required/);
+});
+
+test("Active reporter RTO assignments authorize matching newsroom locations", () => {
+  assert.match(reporterCoverageMigration, /public\.chowk_user_has_active_reporter_assignment\(target_user\)/);
+  assert.match(reporterCoverageMigration, /assignment\.effective_from <= now\(\)/);
+  assert.match(reporterCoverageMigration, /assignment\.effective_to is null/);
+  assert.match(reporterCoverageMigration, /office\.is_active/);
+  assert.match(reporterCoverageMigration, /office\.location_id in \(select id from target_path\)/);
+  assert.match(reporterCoverageMigration, /public\.user_coverage_assignments coverage/);
+  assert.match(reporterCoverageMigration, /grant execute on function public\.chowk_user_covers_location\(uuid,bigint\) to anon, authenticated/);
 });
 
 test("Notification story links load the target independently of the visible queue page", () => {

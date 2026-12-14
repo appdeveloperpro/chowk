@@ -1022,6 +1022,10 @@
   font-size: 11px;
 }
 
+.reporter-credential-actions a.reporter-button:not(.secondary) {
+  color: #111827;
+}
+
 .reporter-loading,
 .reporter-empty {
   color: #8993a4;

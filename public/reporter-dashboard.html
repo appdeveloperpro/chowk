@@ -9,50 +9,65 @@
     <link rel="stylesheet" href="/reporter-dashboard.css">
     <script src="/reporter-dashboard.js" defer></script>
   </head>
-  <body class="reporter-dashboard-body">
-    <div class="reporter-dashboard-shell">
-      <aside class="reporter-dashboard-sidebar" aria-label="Reporter navigation">
-        <a class="reporter-dashboard-brand" href="/reporter/dashboard">
-          <span class="reporter-dashboard-brand-mark">C</span>
-          <span>CHOWK<small>REPORTER HUB</small></span>
+  <body class="workspace-body reporter-dashboard-body">
+    <div class="development-notice" role="note" aria-label="Development phase notice">
+      <div class="notice-inner">
+        <span class="notice-dot" aria-hidden="true"></span>
+        <p>Development environment — newsroom stories may be sample content. Do not rely on this workspace for official or emergency updates.</p>
+      </div>
+    </div>
+    <div class="workspace-shell reporter-dashboard-shell">
+      <aside class="workspace-sidebar reporter-dashboard-sidebar" aria-label="Reporter navigation">
+        <a class="workspace-brand reporter-dashboard-brand" href="/reporter/dashboard">
+          <span class="workspace-brand-mark reporter-dashboard-brand-mark">C</span>
+          <span>CHOWK<small>REPORTER DASHBOARD</small></span>
         </a>
-        <nav class="reporter-dashboard-nav">
-          <button class="reporter-dashboard-nav-item active" type="button" data-page="overview"><span>◫</span>Overview</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="stories"><span>▤</span>My stories</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="assignments"><span>⌖</span>Assignments</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="pitches"><span>＋</span>Pitches</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="calendar"><span>□</span>Calendar</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="analytics"><span>▥</span>Analytics</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="documents"><span>▧</span>Documents</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="finance"><span>₹</span>Expenses & payouts</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="training"><span>◎</span>Training</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="support"><span>?</span>Support</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="safety"><span>!</span>Safety</button>
-          <button class="reporter-dashboard-nav-item" type="button" data-page="profile"><span>○</span>Profile</button>
+        <span class="workspace-nav-label">REPORTER WORKSPACE</span>
+        <nav class="workspace-nav reporter-dashboard-nav">
+          <button class="workspace-nav-link reporter-dashboard-nav-item active" type="button" data-page="overview"><span class="workspace-nav-icon">◫</span>Overview</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="stories"><span class="workspace-nav-icon">▤</span>Stories</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="assignments"><span class="workspace-nav-icon">⌖</span>Assignments</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="pitches"><span class="workspace-nav-icon">＋</span>Pitches</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="calendar"><span class="workspace-nav-icon">□</span>Calendar</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="analytics"><span class="workspace-nav-icon">▥</span>Analytics</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="documents"><span class="workspace-nav-icon">▧</span>Documents</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="finance"><span class="workspace-nav-icon">₹</span>Expenses & payouts</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="training"><span class="workspace-nav-icon">◎</span>Training</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="support"><span class="workspace-nav-icon">?</span>Support</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="safety"><span class="workspace-nav-icon">!</span>Safety</button>
+          <button class="workspace-nav-link reporter-dashboard-nav-item" type="button" data-page="profile"><span class="workspace-nav-icon">○</span>Profile</button>
         </nav>
-        <div class="reporter-dashboard-sidebar-footer">
+        <div class="workspace-sidebar-bottom reporter-dashboard-sidebar-footer">
+          <div class="workspace-sidebar-note">
+            <span class="workspace-online-dot"></span>
+            <span><strong>Reporter workspace</strong><small>Stories and field operations</small></span>
+          </div>
           <a href="/reporter">Reporter account</a>
           <a href="/">Public website</a>
         </div>
       </aside>
 
-      <main class="reporter-dashboard-main">
-        <header class="reporter-dashboard-topbar">
+      <main class="workspace-main reporter-dashboard-main">
+        <header class="workspace-topbar reporter-dashboard-topbar">
           <button id="reporter-dashboard-menu" class="reporter-dashboard-menu" type="button" aria-label="Open navigation">☰</button>
-          <div>
-            <span class="reporter-dashboard-breadcrumb">Newsroom / <strong id="reporter-dashboard-page-label">Overview</strong></span>
+          <div class="workspace-breadcrumb">
+            <span>Reporter</span><span aria-hidden="true">/</span><strong id="reporter-dashboard-page-label">Overview</strong>
           </div>
-          <div class="reporter-dashboard-user">
+          <div class="workspace-user reporter-dashboard-user">
             <button id="reporter-dashboard-notifications" class="reporter-dashboard-icon-button" type="button" aria-label="Notifications">○</button>
-            <span id="reporter-dashboard-avatar" class="reporter-dashboard-avatar">R</span>
-            <div><strong id="reporter-dashboard-name">Reporter</strong><small id="reporter-dashboard-code">Reporter</small></div>
+            <button id="reporter-dashboard-sign-out" class="workspace-link-button reporter-dashboard-signout" type="button">Sign out</button>
+            <span id="reporter-dashboard-avatar" class="workspace-avatar reporter-dashboard-avatar">R</span>
+            <div class="workspace-user-copy"><strong id="reporter-dashboard-name">Reporter</strong><small id="reporter-dashboard-code">Reporter</small></div>
           </div>
         </header>
 
-        <div class="reporter-dashboard-content">
+        <div class="workspace-main-inner reporter-dashboard-content">
           <div id="reporter-dashboard-message" class="reporter-dashboard-message" role="status" aria-live="polite" hidden></div>
           <section id="reporter-dashboard-page" class="reporter-dashboard-page" aria-live="polite">
             <div class="reporter-dashboard-loading">Loading your Reporter dashboard…</div>
+          </section>
+          <section id="reporter-dashboard-stories" class="reporter-dashboard-page" aria-label="Stories" hidden>
+            <iframe id="reporter-dashboard-story-workspace" class="reporter-dashboard-story-workspace" title="Reporter story workspace"></iframe>
           </section>
         </div>
       </main>

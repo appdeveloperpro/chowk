@@ -18,6 +18,29 @@
   font-family: Inter, "Segoe UI", Arial, sans-serif;
 }
 
+.workspace-body.workspace-embedded {
+  min-width: 0;
+  min-height: 100%;
+  background: transparent;
+}
+
+.workspace-embedded .development-notice,
+.workspace-embedded .workspace-sidebar,
+.workspace-embedded .workspace-topbar {
+  display: none !important;
+}
+
+.workspace-embedded .workspace-shell {
+  display: block;
+  min-height: 0;
+}
+
+.workspace-embedded .workspace-main-inner {
+  width: 100%;
+  gap: 18px;
+  padding: 8px 0 24px;
+}
+
 .workspace-body *,
 .workspace-body *::before,
 .workspace-body *::after {

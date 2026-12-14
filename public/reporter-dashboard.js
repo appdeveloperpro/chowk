@@ -143,10 +143,11 @@ function renderOverview(root) {
   const calendar = dashboardData.calendar || [];
   const notifications = dashboardData.notifications || [];
   const action = el("div", "reporter-dashboard-actions");
-  const newStory = el("a", "reporter-dashboard-button primary", "New story");
-  newStory.href = "/workspace";
+  const newStory = el("button", "reporter-dashboard-button primary", "New story");
+  newStory.type = "button";
+  newStory.addEventListener("click", () => renderPage("stories"));
   action.append(newStory);
-  root.append(pageHeading("Reporter hub", "Good to have you here", "One workspace for reporting, assignments, credentials, documents, finance, training and support.", action));
+  root.append(pageHeading("Reporter dashboard", "Good to have you here", "Your home for newsroom stories, field assignments, documents, finance, training and support.", action));
 
   const grid = el("div", "reporter-dashboard-grid");
   grid.append(
@@ -233,23 +234,6 @@ function renderPitches(root) {
   });
   formCard.append(form);
   grid.append(formCard);
-  root.append(grid);
-}
-
-function renderStories(root) {
-  const action = el("div", "reporter-dashboard-actions");
-  const create = el("a", "reporter-dashboard-button primary", "Open story workspace");
-  create.href = "/workspace";
-  action.append(create);
-  root.append(pageHeading("Editorial", "My stories", "Create, submit, track and revise your reporting work.", action));
-  const grid = el("div", "reporter-dashboard-grid");
-  const listCard = card(12, "Story queue");
-  if (workspaceArticlesError) listCard.append(el("div", "reporter-dashboard-empty", `Story data could not be loaded: ${workspaceArticlesError}`));
-  else if (!workspaceArticles.length) listCard.append(el("div", "reporter-dashboard-empty", "No stories found. Open the workspace to create your first story."));
-  else workspaceArticles.slice(0, 100).forEach((article) => {
-    listCard.append(listItem(article.title || "Untitled story", `${article.category?.name || "Uncategorised"} · ${formatDate(article.updated_at)}`, statusPill(article.workflow_status || article.status)));
-  });
-  grid.append(listCard);
   root.append(grid);
 }
 
@@ -716,11 +700,12 @@ function renderProfile(root) {
 function renderPage(page) {
   activePage = page;
   const root = document.querySelector("#reporter-dashboard-page");
-  root.replaceChildren();
+  const storiesSection = document.querySelector("#reporter-dashboard-stories");
+  const storiesFrame = document.querySelector("#reporter-dashboard-story-workspace");
   const label = document.querySelector("#reporter-dashboard-page-label");
   const renderers = {
     overview: ["Overview", renderOverview],
-    stories: ["My stories", renderStories],
+    stories: ["Stories", null],
     assignments: ["Assignments", renderAssignments],
     pitches: ["Pitches", renderPitches],
     calendar: ["Calendar", renderCalendar],
@@ -737,10 +722,32 @@ function renderPage(page) {
   document.querySelectorAll(".reporter-dashboard-nav-item").forEach((button) => {
     button.classList.toggle("active", button.dataset.page === page);
   });
-  selected[1](root);
+  if (page === "stories") {
+    root.hidden = true;
+    storiesSection.hidden = false;
+    if (!storiesFrame.dataset.loaded) {
+      const workspaceQuery = new URLSearchParams({ embedded: "reporter" });
+      if (new URLSearchParams(window.location.search).get("open") === "assets") {
+        workspaceQuery.set("open", "assets");
+      }
+      storiesFrame.src = `/workspace?${workspaceQuery}`;
+      storiesFrame.dataset.loaded = "true";
+    }
+  } else {
+    storiesSection.hidden = true;
+    root.hidden = false;
+    root.replaceChildren();
+    selected[1](root);
+  }
   window.history.replaceState(null, "", `#${page}`);
   document.querySelector(".reporter-dashboard-sidebar")?.classList.remove("open");
 }
+
+const dashboardPages = ["overview", "stories", "assignments", "pitches", "calendar", "analytics", "documents", "finance", "training", "support", "safety", "profile"];
+window.addEventListener("hashchange", () => {
+  const page = window.location.hash.slice(1);
+  if (dashboardData && dashboardPages.includes(page) && page !== activePage) renderPage(page);
+});
 
 function setupNotifications() {
   const button = document.querySelector("#reporter-dashboard-notifications");
@@ -769,8 +776,21 @@ document.querySelector("#reporter-dashboard-menu").addEventListener("click", () 
   document.querySelector(".reporter-dashboard-sidebar").classList.toggle("open");
 });
 
+document.querySelector("#reporter-dashboard-sign-out").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/workspace/session", { method: "DELETE", cache: "no-store" });
+    if (!response.ok) throw new Error("Could not sign out. Please try again.");
+    window.location.replace("/");
+  } catch (error) {
+    showDashboardMessage(error instanceof Error ? error.message : "Could not sign out. Please try again.", true);
+    button.disabled = false;
+  }
+});
+
 const initialPage = window.location.hash.slice(1);
-if (["overview", "stories", "assignments", "pitches", "calendar", "analytics", "documents", "finance", "training", "support", "safety", "profile"].includes(initialPage)) {
+if (dashboardPages.includes(initialPage)) {
   activePage = initialPage;
 }
 

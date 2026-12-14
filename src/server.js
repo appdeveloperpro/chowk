@@ -8025,7 +8025,7 @@ async function workspaceRoute(request, response, requestUrl, session) {
       if (role === "editor" || role === "publisher") {
         query.set("or", `(author_id.eq.${identity.id},workflow_status.in.(editor_review,scheduled,published,archived))`);
       }
-      const searchTerm = (storyId === null ? requestUrl.searchParams.get("q") : "")
+      const searchTerm = String(storyId === null ? requestUrl.searchParams.get("q") || "" : "")
         .slice(0, 200)
         .normalize("NFKC")
         .replace(/[^\p{L}\p{N}\s-]/gu, " ")
@@ -10371,6 +10371,14 @@ const server = http.createServer((request, response) => {
         return;
       }
       const workspaceRole = await workspaceRoleForSession(session);
+      if (workspaceRole === "reporter" && requestUrl.searchParams.get("embedded") !== "reporter") {
+        const destination = requestUrl.searchParams.get("open") === "assets"
+          ? "/reporter/dashboard?open=assets#stories"
+          : "/reporter/dashboard#stories";
+        response.writeHead(302, { Location: destination, "Cache-Control": "no-store" });
+        response.end();
+        return;
+      }
       if (requestUrl.searchParams.get("open") === "assets"
           && ["admin", "super_admin"].includes(workspaceRole)) {
         response.writeHead(302, {

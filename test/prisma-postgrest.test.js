@@ -223,6 +223,26 @@ test("Prisma adapter exposes safe PostgreSQL validation messages instead of gene
   );
 });
 
+test("authority acknowledgement name mismatches return specific safe guidance", async () => {
+  const error = {
+    code: "P2010",
+    meta: {
+      driverAdapterError: {
+        cause: {
+          originalCode: "22023",
+          originalMessage: "ERROR: Type your account name exactly to acknowledge this letter"
+        }
+      }
+    }
+  };
+  const response = errorResponse(error, statusForError(error));
+  assert.equal(response.status, 400);
+  assert.equal(
+    (await response.json()).message,
+    "Type your account name exactly to acknowledge this letter"
+  );
+});
+
 test("known Reporter location constraint failures are returned as actionable client errors", async () => {
   const error = {
     code: "P2010",

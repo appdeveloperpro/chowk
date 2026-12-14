@@ -2940,6 +2940,14 @@ function renderCredentials() {
         const form = element("form", "reporter-credential-actions");
         const typedName = addField(form, "Type your account name to acknowledge", "typed_name", "text", "", true);
         typedName.autocomplete = "name";
+        const accountName = String(identity?.full_name || "").trim();
+        form.append(element(
+          "p",
+          "reporter-field-help",
+          accountName
+            ? `Type your account name exactly as shown: ${accountName}`
+            : "Your account profile has no saved full name. Contact the newsroom before acknowledging this letter."
+        ));
         const acknowledge = element("button", "reporter-button", "Acknowledge");
         acknowledge.type = "submit";
         form.append(acknowledge);

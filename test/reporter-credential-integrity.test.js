@@ -156,6 +156,12 @@ test("only the next applicant credential action is expanded by default", () => {
   assert.match(reporterCss, /\.reporter-credential-summary:focus-visible/);
 });
 
+test("authority acknowledgement tells applicants the exact account name to type", () => {
+  assert.match(reporter, /const accountName = String\(identity\?\.full_name \|\| ""\)\.trim\(\)/);
+  assert.match(reporter, /Type your account name exactly as shown: \$\{accountName\}/);
+  assert.match(reporter, /profile has no saved full name/);
+});
+
 test("public credential status follows current reporter access and does not expose emergency details", () => {
   assert.match(optionalReporterOtpMigration, /chowk_user_has_active_reporter_assignment/);
   assert.doesNotMatch(optionalReporterOtpMigration, /chowk_reporter_mobile_is_verified/);

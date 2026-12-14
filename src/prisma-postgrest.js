@@ -20,7 +20,8 @@ const safeValidationMessages = [
   "Confirm that your application details are accurate",
   "The reporter position is assigned by the review team",
   "Select an active state",
-  "Select an active RTO in the selected state"
+  "Select an active RTO in the selected state",
+  "Type your account name exactly to acknowledge this letter"
 ];
 
 function response(status, payload, headers = {}) {

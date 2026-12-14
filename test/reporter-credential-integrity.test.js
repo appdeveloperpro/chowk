@@ -8,6 +8,7 @@ const migration = read("../supabase/migrations/0120_reporter_credential_integrit
 const mobileCorrectionMigration = read("../supabase/migrations/0125_reporter_mobile_correction_before_otp.sql");
 const optionalReporterOtpMigration = read("../supabase/migrations/0128_reporter_otp_optional_for_credentials.sql");
 const reporterCredentialFlowMigration = read("../supabase/migrations/0129_reporter_authority_first_id_card_and_delivery.sql");
+const reporterAuthorityLetterPrintMigration = read("../supabase/migrations/0130_reporter_authority_letter_print_permissions.sql");
 const server = read("../src/server.js");
 const reporter = read("../public/reporter.js");
 const reporterCss = read("../public/reporter.css");
@@ -209,6 +210,14 @@ test("credential printing authorizes reporter photos and degrades safely", () =>
   assert.match(server, /renderVerifiedCredentialPrintPage\(credential, request, session\.token\)/);
   assert.match(server, /ID card photo fallback used/);
   assert.match(server, /catch \(error\)[\s\S]*?fields\.photo = ""/);
+});
+
+test("authenticated applicants can verify and print the formal authority letter", () => {
+  assert.match(reporterAuthorityLetterPrintMigration, /grant execute on function public\.chowk_verify_staff_credential\(text\)\s+to authenticated/);
+  assert.match(server, /<h1>LETTER OF AUTHORITY<\/h1>/);
+  assert.match(server, /To whom it may concern/);
+  assert.match(server, /ASSIGNED COVERAGE/);
+  assert.match(server, /renderVerifiedCredentialPrintPage\(credential, request, session\.token\)/);
 });
 
 test("public credential verification handles malformed and unavailable states", () => {

@@ -10,6 +10,7 @@ const optionalReporterOtpMigration = read("../supabase/migrations/0128_reporter_
 const reporterCredentialFlowMigration = read("../supabase/migrations/0129_reporter_authority_first_id_card_and_delivery.sql");
 const server = read("../src/server.js");
 const reporter = read("../public/reporter.js");
+const reporterCss = read("../public/reporter.css");
 const admin = read("../public/admin-dashboard.js");
 const credentialUi = read("../public/credential.js");
 
@@ -140,6 +141,19 @@ test("applicants can refresh issued credentials without resetting their applicat
   assert.match(refreshAction, /request\("\/api\/reporter\/status"\)/);
   assert.match(refreshAction, /request\("\/api\/reporter\/staff-agreement"\)/);
   assert.doesNotMatch(refreshAction, /loadReporterDesk\(\)/);
+});
+
+test("only the next applicant credential action is expanded by default", () => {
+  assert.match(reporter, /let expandedActionCard = false/);
+  assert.match(reporter, /const isActionRequired = hasApplicantAction && !expandedActionCard/);
+  assert.match(reporter, /card\.open = isActionRequired/);
+  assert.match(reporter, /card\.addEventListener\("toggle", \(\) => \{/);
+  assert.match(reporter, /if \(openCard !== card\) openCard\.open = false/);
+  assert.match(reporter, /element\("summary", "reporter-credential-summary"\)/);
+  assert.match(reporter, /"Action required"/);
+  assert.match(reporter, /Next: acknowledge this authority letter/);
+  assert.match(reporterCss, /\.reporter-credential\[open\] > \.reporter-credential-summary/);
+  assert.match(reporterCss, /\.reporter-credential-summary:focus-visible/);
 });
 
 test("public credential status follows current reporter access and does not expose emergency details", () => {

@@ -2800,6 +2800,7 @@ function renderCredentials() {
   if (!credentials.length) {
     credentialsPanel.append(element("p", "reporter-empty", "No staff ID card or authority letter has been issued to this account."));
   }
+  let expandedActionCard = false;
   credentials.forEach((credential) => {
     let displayStatus = currentCredentialStatus(credential);
     if (!credential.effective_status
@@ -2838,13 +2839,60 @@ function renderCredentials() {
             : "inactive";
       }
     }
-    const card = element("article", "reporter-credential");
-    const header = element("div", "reporter-credential-header");
-    header.append(
-      element("h3", "", credential.credential_type === "id_card" ? "Staff ID card" : "Reporter authority letter"),
-      element("span", `reporter-status-pill ${displayStatus}`, displayStatus.replaceAll("_", " "))
+    const isPendingAuthority = credential.credential_type === "authority_letter"
+      && credential.status === "pending_acceptance";
+    const needsAgreementAcceptance = isPendingAuthority
+      && reporterJobAgreement?.accepted !== true
+      && ["inactive", "pending_acceptance"].includes(displayStatus);
+    const needsAuthorityAcknowledgement = isPendingAuthority
+      && reporterJobAgreement?.accepted === true
+      && displayStatus === "pending_acceptance";
+    const hasApplicantAction = needsAgreementAcceptance || needsAuthorityAcknowledgement;
+    const isActionRequired = hasApplicantAction && !expandedActionCard;
+    if (isActionRequired) expandedActionCard = true;
+    const hasReporterIdCard = credentials.some((item) =>
+      item.credential_type === "id_card"
+        && ["active", "pending_acceptance"].includes(currentCredentialStatus(item))
     );
+    const summaryMessage = isActionRequired
+      ? needsAgreementAcceptance
+        ? "Next: accept the current Reporter job agreement above."
+        : "Next: acknowledge this authority letter."
+      : credential.credential_type === "authority_letter"
+          && displayStatus === "active"
+          && !hasReporterIdCard
+        ? "Accepted. The newsroom can issue your Reporter ID card next."
+        : "";
+    const statusLabel = isActionRequired
+      ? "Action required"
+      : displayStatus.replaceAll("_", " ");
+    const statusClass = hasApplicantAction ? "pending_acceptance" : displayStatus;
+    const card = element("details", "reporter-credential");
+    card.open = isActionRequired;
+    card.addEventListener("toggle", () => {
+      if (!card.open) return;
+      credentialsPanel.querySelectorAll("details.reporter-credential[open]").forEach((openCard) => {
+        if (openCard !== card) openCard.open = false;
+      });
+    });
+    const header = element("summary", "reporter-credential-summary");
+    const summaryRow = element("div", "reporter-credential-summary-row");
+    const summaryCopy = element("div", "reporter-credential-summary-copy");
+    summaryCopy.append(element(
+      "h3",
+      "",
+      credential.credential_type === "id_card" ? "Staff ID card" : "Reporter authority letter"
+    ));
+    if (summaryMessage) {
+      summaryCopy.append(element("p", "reporter-credential-summary-note", summaryMessage));
+    }
+    summaryRow.append(
+      summaryCopy,
+      element("span", `reporter-status-pill ${statusClass}`, statusLabel)
+    );
+    header.append(summaryRow);
     card.append(header);
+    const content = element("div", "reporter-credential-content");
     const values = element("div", "reporter-data-grid");
     values.append(
       dataItem("Reference", credential.reference_code, true),
@@ -2873,7 +2921,7 @@ function renderCredentials() {
         ].filter(Boolean).join(" · "))
       );
     }
-    card.append(values);
+    content.append(values);
     const actions = element("div", "reporter-credential-actions");
     const verify = element("a", "", "Verify credential");
     verify.href = `/credential?token=${encodeURIComponent(credential.verification_token)}`;
@@ -2910,19 +2958,20 @@ function renderCredentials() {
             acknowledge.disabled = false;
           }
         });
-        card.append(form);
-      } else {
-        card.append(element(
+        content.append(form);
+      } else if (credential.status === "pending_acceptance" && !reporterJobAgreement?.accepted) {
+        content.append(element(
           "p",
           "reporter-card-copy",
-          "Accept the current Reporter job agreement before acknowledging this authority letter. SMS OTP verification is optional."
+          "Accept the current Reporter job agreement above before acknowledging this letter. SMS OTP verification is optional."
         ));
       }
     }
     if (credential.credential_type === "authority_letter"
         && credential.status === "pending_acceptance"
-        && displayStatus === "inactive") {
-      card.append(element(
+        && displayStatus === "inactive"
+        && reporterJobAgreement?.accepted) {
+      content.append(element(
         "p",
         "reporter-card-copy",
         "This authority letter is not ready to acknowledge. Contact the newsroom and ask them to verify the account, Reporter ID, current assignment and accepted agreement."
@@ -2931,14 +2980,15 @@ function renderCredentials() {
     if (credential.credential_type === "authority_letter" && displayStatus === "active"
         && !credentials.some((item) => item.credential_type === "id_card"
           && ["active", "pending_acceptance"].includes(currentCredentialStatus(item)))) {
-      card.append(element(
+      content.append(element(
         "p",
         "reporter-next-step success",
         "Your authority letter is acknowledged. The newsroom can now issue your Reporter ID card; it will appear here when ready."
       ));
     }
     actions.append(element("span", "", `Issued ${formatDate(credential.issued_at)}`));
-    card.append(actions);
+    content.append(actions);
+    card.append(content);
     credentialsPanel.append(card);
   });
   credentialsPanel.hidden = false;

@@ -945,12 +945,62 @@
 }
 
 .reporter-credential {
-  display: grid;
-  gap: 12px;
-  padding: 15px;
+  display: block;
   border: 1px solid #e7eaf0;
   border-radius: 9px;
   background: #fff;
+  overflow: hidden;
+}
+
+.reporter-credential-summary {
+  padding: 14px 15px;
+  cursor: pointer;
+}
+
+.reporter-credential-summary::marker {
+  color: #b95c2d;
+  font-weight: 800;
+}
+
+.reporter-credential[open] > .reporter-credential-summary {
+  border-bottom: 1px solid #e7eaf0;
+}
+
+.reporter-credential-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reporter-credential-summary-copy {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.reporter-credential-summary-copy h3 {
+  margin: 0;
+  color: #27334a;
+  font-size: 13px;
+}
+
+.reporter-credential-summary-note {
+  margin: 0;
+  color: #5f6b7c;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.reporter-credential-summary:focus-visible {
+  outline: 3px solid #b95c2d;
+  outline-offset: -3px;
+}
+
+.reporter-credential-content {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
 }
 
 .reporter-credential-header {
@@ -1021,6 +1071,14 @@
   .reporter-form-step,
   .reporter-data-grid {
     grid-template-columns: 1fr;
+  }
+
+  .reporter-credential-summary-row {
+    align-items: flex-start;
+  }
+
+  .reporter-credential-summary .reporter-status-pill {
+    flex-shrink: 0;
   }
 
   .reporter-form-step > *,

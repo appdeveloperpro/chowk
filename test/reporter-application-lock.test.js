@@ -334,7 +334,7 @@ test("reporter credentials require the current agreement but not mobile OTP", ()
   assert.match(server, /isCurrentReporterAgreementAcceptance\(acceptance, currentAgreement\)/);
   assert.match(server, /acceptance\.rendered_sha256 === renderedHash/);
   assert.match(server, /reporter_assignments\?select=user_id,rto:rto_offices/);
-  assert.match(server, /can_issue_id_card: canIssueReporterCredential && hasReporterPhoto/);
+  assert.match(server, /can_issue_id_card: canIssueReporterCredential\s*&& hasReporterPhoto\s*&& hasAcceptedAuthorityLetter/);
   assert.match(optionalReporterOtpMigration, /chowk_reporter_staff_role_agreement_is_accepted\(target_user\)/);
   assert.doesNotMatch(optionalReporterOtpMigration, /chowk_reporter_mobile_is_verified\(target_user\)/);
   assert.doesNotMatch(server, /must verify the application mobile number by SMS OTP before credentials can be issued/);

@@ -1800,9 +1800,10 @@ function renderReporterAdminSection(section, root, data) {
     const credentials = Array.isArray(data.credentials) ? data.credentials : [];
     const rows = credentials.map((credential) => {
       let status = currentCredentialStatus(credential);
-      const reporter = data.staff?.find((person) =>
-        person.id === credential.subject_user_id_snapshot && person.onboarding_status
+      const credentialOwner = data.staff?.find((person) =>
+        person.id === credential.subject_user_id_snapshot
       );
+      const reporter = credentialOwner?.onboarding_status ? credentialOwner : null;
       if (!credential.effective_status
           && reporter
           && ["active", "pending_acceptance"].includes(status)) {
@@ -1852,6 +1853,7 @@ function renderReporterAdminSection(section, root, data) {
       }
       return {
         name: credential.name_snapshot,
+        email: credentialOwner?.email || "—",
         role: credential.role_snapshot,
         reporter_code: credential.reporter_code_snapshot || "—",
         type: credential.credential_type.replace("_", " "),
@@ -1868,7 +1870,10 @@ function renderReporterAdminSection(section, root, data) {
           credential.scope_snapshot?.city_name
         ].filter(Boolean).join(" · ") || "—",
         valid_until: formatDate(credential.valid_until),
-        _credential: credential,
+        _credential: {
+          ...credential,
+          owner_email: credentialOwner?.email || ""
+        },
         id: credential.id
       };
     });
@@ -2635,7 +2640,7 @@ async function openCredentialDialog(staff, existingCredentials = []) {
   if (!eligibleStaff.length) {
     void showAdminMessage(
       "No eligible staff members",
-      "A Reporter needs an approved application, acceptance of the current Reporter job agreement, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. An ID card also requires the application's profile photo. SMS OTP verification is optional."
+      "A Reporter needs an approved application, acceptance of the current Reporter job agreement, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. Issue the authority letter first; the ID card becomes available after the applicant acknowledges it. An ID card also requires the application's profile photo. SMS OTP verification is optional."
     );
     return;
   }
@@ -2656,10 +2661,10 @@ async function openCredentialDialog(staff, existingCredentials = []) {
   }
   openFormDialog(
     "Issue staff credential",
-    "For approved Reporters, issuance requires current agreement acceptance, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. ID cards also require the application photo. SMS OTP verification is optional. Reporter access starts only after the reporter acknowledges a valid authority letter.",
+    "For approved Reporters, issue the authority letter first. The applicant must accept it in their reporter desk before an ID card can be issued. Both credentials require current agreement acceptance, a current reporter-position assignment, a generated Reporter ID, and a verified organization legal profile. ID cards also require the application photo. SMS OTP verification is optional.",
     (form) => {
       const userSelect = appendReporterSelect(form, "user_id", "Staff member", eligibleStaff,
-        (person) => `${person.full_name || person.email} · ${person.onboarding_status
+        (person) => `${person.full_name || person.email} · ${person.email || person.id} · ${person.onboarding_status
           ? `approved applicant · ${person.onboarding_status}${person.reporter_mobile_otp_verified
             ? ` · SMS OTP verified ${formatDateTime(person.reporter_mobile_otp_verified_at)}`
             : ""}`
@@ -5944,7 +5949,7 @@ function buildTable(rows, section) {
     : section === "reporter-applications"
       ? ["applicant_name", "email", "state_name", "reporting_area", "reporter_position", "status"]
       : section === "reporter-credentials"
-        ? ["name", "role", "type", "reference", "status", "scope", "valid_until"]
+        ? ["name", "email", "reporter_code", "role", "type", "reference", "status", "scope", "valid_until"]
         : section === "reporter-document-cleanup"
           ? ["document", "reason", "status", "attempts", "last_error", "requested_at"]
         : section === "reporter-directory"
@@ -5957,7 +5962,7 @@ function buildTable(rows, section) {
     ...rows.flatMap((row) => Object.keys(row))
   ])]
     .filter((key) => !key.startsWith("_") && !excluded.has(key) && !internalColumns.has(key) && key !== "document_url")
-    .slice(0, section === "locations" || section === "reporter-applications" || section === "reporter-credentials" || section === "reporter-document-cleanup" ? 7 : section === "reporter-coverage" || section === "reporter-directory" || section === "workflow-directory" ? 7 : 5);
+    .slice(0, section === "reporter-credentials" ? 9 : section === "locations" || section === "reporter-applications" || section === "reporter-document-cleanup" ? 7 : section === "reporter-coverage" || section === "reporter-directory" || section === "workflow-directory" ? 7 : 5);
   const wrapper = makeElement("div", "admin-table-wrap");
   const table = document.createElement("table");
   const head = document.createElement("thead");
@@ -6478,20 +6483,17 @@ function addRowActions(container, row, section) {
 
   if (section === "reporter-credentials") {
     rowButton(container, "Details", () => openCredentialDetailsDialog(row._credential));
-  }
-
-  if (section === "reporter-credentials"
-      && ["active", "pending_acceptance"].includes(row._stored_status)) {
-    rowButton(container, "Details", () => openCredentialDetailsDialog(row._credential));
-    rowButton(container, "Print / QR", () => {
-      const printWindow = window.open(
-        proxyUrl(`admin/reporter-credentials/${id}/print`),
-        "_blank"
-      );
-      if (!printWindow) void showAdminMessage("Print window blocked", "Allow pop-ups to open the printable credential.");
-      else printWindow.opener = null;
-    });
-    rowButton(container, "Revoke", () => openCredentialRevokeDialog(id, refresh), "admin-row-button danger");
+    if (["active", "pending_acceptance"].includes(row._stored_status)) {
+      rowButton(container, "Print / QR", () => {
+        const printWindow = window.open(
+          proxyUrl(`admin/reporter-credentials/${id}/print`),
+          "_blank"
+        );
+        if (!printWindow) void showAdminMessage("Print window blocked", "Allow pop-ups to open the printable credential.");
+        else printWindow.opener = null;
+      });
+      rowButton(container, "Revoke", () => openCredentialRevokeDialog(id, refresh), "admin-row-button danger");
+    }
     return;
   }
 
@@ -7495,6 +7497,8 @@ function openCredentialDetailsDialog(credential) {
     (form) => {
       [
         ["Reference", credential.reference_code],
+        ["Account email", credential.owner_email || "—"],
+        ["Reporter ID", credential.reporter_code_snapshot || "—"],
         ["Type", credential.credential_type?.replaceAll("_", " ")],
         ["Effective status", credential.effective_status || credential.status?.replaceAll("_", " ")],
         ["Issued", credential.issued_at ? formatDateTime(credential.issued_at) : "—"],

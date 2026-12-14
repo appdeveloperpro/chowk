@@ -110,7 +110,7 @@ test("admin credential readiness validates the stored personalized acceptance co
   }), false);
   assert.match(server, /reporter_profiles\?select=user_id,reporter_code/);
   assert.match(server, /reporter_assignments\?select=user_id,rto:rto_offices/);
-  assert.match(server, /can_issue_id_card: canIssueReporterCredential && hasReporterPhoto/);
+  assert.match(server, /can_issue_id_card: canIssueReporterCredential\s*&& hasReporterPhoto\s*&& hasAcceptedAuthorityLetter/);
   assert.match(server, /can_receive_authority_letter: canIssueReporterCredential/);
 });
 

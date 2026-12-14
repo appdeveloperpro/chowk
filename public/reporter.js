@@ -2773,7 +2773,29 @@ function renderStatus() {
 }
 
 function renderCredentials() {
-  credentialsPanel.replaceChildren(element("h2", "", "Staff credentials"));
+  const heading = element("div", "reporter-credential-header");
+  heading.append(element("h2", "", "Staff credentials"));
+  const refresh = element("button", "reporter-button secondary", "Check for new credentials");
+  refresh.type = "button";
+  refresh.addEventListener("click", async () => {
+    refresh.disabled = true;
+    try {
+      const [statusResult, agreementResult] = await Promise.all([
+        request("/api/reporter/status"),
+        request("/api/reporter/staff-agreement")
+      ]);
+      reporterData = { ...reporterData, ...(statusResult.data || {}) };
+      reporterJobAgreement = agreementResult.data?.agreement || null;
+      reporterJobAgreementError = "";
+      renderCredentials();
+      showMessage("Reporter credentials refreshed.", true);
+    } catch (error) {
+      showMessage(`Reporter credentials could not be refreshed. ${error.message}`);
+      refresh.disabled = false;
+    }
+  });
+  heading.append(refresh);
+  credentialsPanel.replaceChildren(heading);
   const credentials = Array.isArray(reporterData.credentials) ? reporterData.credentials : [];
   if (!credentials.length) {
     credentialsPanel.append(element("p", "reporter-empty", "No staff ID card or authority letter has been issued to this account."));
@@ -2880,7 +2902,7 @@ function renderCredentials() {
             await request(`/api/reporter/credentials/${credential.id}/acknowledge`, "POST", {
               typed_name: typedName.value.trim()
             });
-            showMessage("Authority letter acknowledged.", true);
+            showMessage("Authority letter acknowledged. The newsroom can now issue your Reporter ID card.", true);
             await loadReporterDesk();
           } catch (error) {
             showMessage(error.message);
@@ -2896,6 +2918,24 @@ function renderCredentials() {
           "Accept the current Reporter job agreement before acknowledging this authority letter. SMS OTP verification is optional."
         ));
       }
+    }
+    if (credential.credential_type === "authority_letter"
+        && credential.status === "pending_acceptance"
+        && displayStatus === "inactive") {
+      card.append(element(
+        "p",
+        "reporter-card-copy",
+        "This authority letter is not ready to acknowledge. Contact the newsroom and ask them to verify the account, Reporter ID, current assignment and accepted agreement."
+      ));
+    }
+    if (credential.credential_type === "authority_letter" && displayStatus === "active"
+        && !credentials.some((item) => item.credential_type === "id_card"
+          && ["active", "pending_acceptance"].includes(currentCredentialStatus(item)))) {
+      card.append(element(
+        "p",
+        "reporter-next-step success",
+        "Your authority letter is acknowledged. The newsroom can now issue your Reporter ID card; it will appear here when ready."
+      ));
     }
     actions.append(element("span", "", `Issued ${formatDate(credential.issued_at)}`));
     card.append(actions);

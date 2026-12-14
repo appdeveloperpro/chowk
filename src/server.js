@@ -3476,6 +3476,12 @@ async function adminRoute(request, response, requestUrl, session) {
           const hasReporterAssignment = isApprovedReporter && reporterAssignmentReadyIds.has(profile.id);
           const hasReporterPhoto = isApprovedReporter
             && profilePhotoReadyApplicationIds.has(String(application.id));
+          const hasAcceptedAuthorityLetter = credentials.payload.some((credential) =>
+            credential.subject_user_id_snapshot === profile.id
+              && credential.credential_type === "authority_letter"
+              && credential.effective_status === "active"
+              && Boolean(credential.acknowledged_at)
+          );
           const canIssueReporterCredential = organizationProfileReady
             && hasAcceptedAgreement
             && hasReporterId
@@ -3499,7 +3505,10 @@ async function adminRoute(request, response, requestUrl, session) {
                   reporter_position_code: assignment.reporter_position?.position_code || ""
                 })),
               reporter_profile_photo_ready: hasReporterPhoto,
-              can_issue_id_card: canIssueReporterCredential && hasReporterPhoto,
+              reporter_authority_letter_accepted: hasAcceptedAuthorityLetter,
+              can_issue_id_card: canIssueReporterCredential
+                && hasReporterPhoto
+                && hasAcceptedAuthorityLetter,
               can_receive_authority_letter: canIssueReporterCredential
             } : {})
           };

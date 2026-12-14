@@ -2897,7 +2897,7 @@ function renderCredentials() {
         ));
       }
     }
-    actions.append(makeElement("span", "", `Issued ${formatDate(credential.issued_at)}`));
+    actions.append(element("span", "", `Issued ${formatDate(credential.issued_at)}`));
     card.append(actions);
     credentialsPanel.append(card);
   });

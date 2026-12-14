@@ -97,6 +97,11 @@ test("credential administration includes active reporters and effective status",
   assert.match(reporter, /credential\.effective_status/);
 });
 
+test("reporter credential rendering uses the shared element helper", () => {
+  assert.match(reporter, /actions\.append\(element\("span", "", `Issued \$\{formatDate\(credential\.issued_at\)\}`\)\)/);
+  assert.doesNotMatch(reporter, /makeElement/);
+});
+
 test("credential issue errors include a safe database reference", () => {
   assert.match(server, /const issuanceError = apiErrorMessage\(result\.payload, "Staff credential could not be issued\."\)/);
   assert.match(server, /result\.response\.status >= 409[\s\S]*?databaseErrorReference\(result\.payload\)/);

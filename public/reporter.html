@@ -34,9 +34,37 @@
         <span class="reporter-skeleton-line short"></span>
         <p>Checking your account…</p>
       </section>
-      <section id="reporter-application" class="reporter-card" hidden></section>
-      <section id="reporter-status" class="reporter-card" hidden></section>
-      <section id="reporter-credentials" class="reporter-card" hidden></section>
+      <div id="reporter-workflow-board" class="reporter-workflow-board" hidden>
+        <aside id="reporter-workflow-completed" class="reporter-workflow-lane reporter-workflow-sidebar" aria-labelledby="reporter-completed-heading" hidden>
+          <header class="reporter-workflow-lane-heading">
+            <span class="reporter-workflow-lane-number" aria-hidden="true">01</span>
+            <div><h2 id="reporter-completed-heading">Completed</h2><p>Done and recorded</p></div>
+            <span class="reporter-workflow-count" aria-label="Completed steps">0</span>
+          </header>
+          <ol id="reporter-completed-steps" class="reporter-workflow-steps"></ol>
+        </aside>
+        <section id="reporter-workflow-current" class="reporter-workflow-lane reporter-workflow-current" aria-labelledby="reporter-current-heading">
+          <header class="reporter-workflow-lane-heading">
+            <span class="reporter-workflow-lane-number current" aria-hidden="true">02</span>
+            <div><h2 id="reporter-current-heading">In progress</h2><p>Focus on what needs attention now</p></div>
+            <span class="reporter-workflow-count current" aria-label="Current steps">0</span>
+          </header>
+          <ol id="reporter-current-steps" class="reporter-workflow-steps"></ol>
+          <div class="reporter-workflow-content">
+            <section id="reporter-application" class="reporter-card" hidden></section>
+            <section id="reporter-status" class="reporter-card" hidden></section>
+            <section id="reporter-credentials" class="reporter-card" hidden></section>
+          </div>
+        </section>
+        <aside id="reporter-workflow-pending" class="reporter-workflow-lane reporter-workflow-sidebar" aria-labelledby="reporter-pending-heading" hidden>
+          <header class="reporter-workflow-lane-heading">
+            <span class="reporter-workflow-lane-number pending" aria-hidden="true">03</span>
+            <div><h2 id="reporter-pending-heading">Pending</h2><p>Next steps in your journey</p></div>
+            <span class="reporter-workflow-count pending" aria-label="Pending steps">0</span>
+          </header>
+          <ol id="reporter-pending-steps" class="reporter-workflow-steps"></ol>
+        </aside>
+      </div>
     </main>
     <div data-site-shell-footer></div>
   </body>

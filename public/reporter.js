@@ -4,6 +4,12 @@ const sessionPanel = document.querySelector("#reporter-session");
 const applicationPanel = document.querySelector("#reporter-application");
 const statusPanel = document.querySelector("#reporter-status");
 const credentialsPanel = document.querySelector("#reporter-credentials");
+const workflowBoard = document.querySelector("#reporter-workflow-board");
+const completedSteps = document.querySelector("#reporter-completed-steps");
+const currentSteps = document.querySelector("#reporter-current-steps");
+const pendingSteps = document.querySelector("#reporter-pending-steps");
+const completedLane = document.querySelector("#reporter-workflow-completed");
+const pendingLane = document.querySelector("#reporter-workflow-pending");
 const messagePanel = document.querySelector("#reporter-message");
 const personNameFields = new Map([
   ["emergency_contact_name", { minimum: 2, maximum: 120 }],
@@ -2173,6 +2179,37 @@ function dataItem(label, value, code = false) {
   return item;
 }
 
+function workflowStep({ label, state, detail }) {
+  const item = element("li", `reporter-workflow-step is-${state}`);
+  item.append(
+    element("strong", "", label),
+    element("span", "", detail)
+  );
+  return item;
+}
+
+function fillWorkflowLane(list, stages, emptyMessage) {
+  list.replaceChildren();
+  stages.forEach((stage) => list.append(workflowStep(stage)));
+  if (!stages.length) {
+    const empty = element("li", "reporter-workflow-empty", emptyMessage);
+    list.append(empty);
+  }
+  return stages.length;
+}
+
+function renderWorkflowLanes(stages) {
+  const completed = stages.filter((stage) => stage.state === "complete");
+  const current = stages.filter((stage) => stage.state === "current");
+  const pending = stages.filter((stage) => stage.state === "waiting");
+  const completedCount = fillWorkflowLane(completedSteps, completed, "Nothing completed yet.");
+  const currentCount = fillWorkflowLane(currentSteps, current, "No action is needed right now.");
+  const pendingCount = fillWorkflowLane(pendingSteps, pending, "No pending steps.");
+  completedLane.querySelector(".reporter-workflow-count").textContent = String(completedCount);
+  workflowBoard.querySelector("#reporter-workflow-current .reporter-workflow-count").textContent = String(currentCount);
+  pendingLane.querySelector(".reporter-workflow-count").textContent = String(pendingCount);
+}
+
 function startReporterOtpCooldown(sendButton) {
   reporterOtpCooldownUntil = Date.now() + 60_000;
   sendButton.disabled = true;
@@ -2472,8 +2509,18 @@ function renderReporterJobAgreement(application) {
 function renderStatus() {
   statusPanel.replaceChildren();
   statusPanel.hidden = false;
+  workflowBoard.hidden = false;
+  workflowBoard.classList.remove("has-onboarding", "is-application-form");
+  completedLane.hidden = true;
+  pendingLane.hidden = true;
+  completedSteps.replaceChildren();
+  currentSteps.replaceChildren();
+  pendingSteps.replaceChildren();
   const application = reporterData.application;
   const reporter = reporterData.reporter;
+  document.querySelector("#reporter-current-heading").textContent = application || reporter
+    ? "In progress"
+    : identity.role === "subscriber" ? "Your application" : "Account status";
   const today = reporterTodayValue();
   const activeAuthority = reporterData.credentials?.some((credential) =>
     credential.credential_type === "authority_letter"
@@ -2492,6 +2539,7 @@ function renderStatus() {
   if (!application && !reporter) {
     if (identity.role === "subscriber") {
       statusPanel.hidden = true;
+      workflowBoard.classList.add("is-application-form");
       renderApplicationForm("new", reporterData.draft || null);
     } else {
       statusPanel.append(
@@ -2512,6 +2560,13 @@ function renderStatus() {
   }
   if (application) {
     const isRejected = application.status === "rejected";
+    const reporterCode = reporter?.reporter_code || "";
+    const hasCurrentAssignment = (reporter?.assignments || [])
+      .some((assignment) => !assignment.effective_to);
+    const hasCurrentIdCard = reporterData.credentials?.some((credential) =>
+      credential.credential_type === "id_card"
+        && currentCredentialStatus(credential) === "active"
+    );
     const stages = [
       { label: "Application", state: "complete", detail: "Submitted" },
       {
@@ -2522,6 +2577,15 @@ function renderStatus() {
         detail: application.status === "pending" ? "Under review"
           : application.status === "needs_information" ? "Update needed"
             : isRejected ? "Not approved" : "Complete"
+      },
+      {
+        label: "Reporter Code and assignment",
+        state: isRejected ? "not-applicable"
+          : reporterCode && hasCurrentAssignment ? "complete"
+            : ["approved", "active"].includes(application.status) ? "current" : "waiting",
+        detail: isRejected ? "Not applicable"
+          : reporterCode && hasCurrentAssignment ? `${reporterCode} · Current assignment recorded`
+            : "The newsroom assigns these at approval"
       },
       {
         label: "Job agreement",
@@ -2554,26 +2618,33 @@ function renderStatus() {
               : application.status === "active" ? "Check validity" : "After onboarding"
       },
       {
-        label: "Reporter access",
+        label: "Reporter workspace access",
         state: isRejected ? "not-applicable"
           : hasReporterAccess ? "complete"
-            : ["approved", "active"].includes(application.status) ? "current" : "waiting",
+            : acceptedCurrentJobAgreement && activeAuthority ? "current"
+              : ["approved", "active"].includes(application.status) ? "current" : "waiting",
         detail: isRejected ? "Not applicable"
           : hasReporterAccess ? "Active"
-            : application.status === "approved" ? "After letter acceptance"
+            : acceptedCurrentJobAgreement && activeAuthority
+              ? "Access check failed; refresh and contact the newsroom if it remains inactive"
+              : application.status === "approved" ? "After letter acceptance"
               : ["approved", "active"].includes(application.status) ? "Complete onboarding checks" : "After onboarding"
+      },
+      {
+        label: "Reporter ID card",
+        state: isRejected ? "not-applicable"
+          : hasCurrentIdCard ? "complete"
+            : hasReporterAccess ? "current" : "waiting",
+        detail: isRejected ? "Not applicable"
+          : hasCurrentIdCard ? "Issued"
+            : hasReporterAccess ? "Issued separately by the newsroom; it does not activate access"
+              : "Issued separately after authority-letter acknowledgment"
       }
     ];
-    const progress = element("details", "reporter-progress-details");
-    progress.append(element("summary", "", "View application and onboarding progress"));
-    const timeline = element("ol", "reporter-timeline");
-    stages.forEach(({ label, state, detail }) => {
-      const item = element("li", `is-${state}`, label);
-      item.append(element("span", "", detail));
-      timeline.append(item);
-    });
-    progress.append(timeline);
-    statusPanel.append(progress);
+    workflowBoard.classList.add("has-onboarding");
+    completedLane.hidden = false;
+    pendingLane.hidden = false;
+    renderWorkflowLanes(stages);
     renderReporterMobileOtp(application);
     const statusLabel = {
       pending: "Under review",
@@ -2698,7 +2769,7 @@ function renderStatus() {
           : pendingAuthority
             ? "Next: acknowledge the authority letter issued for your area. Mobile verification is optional."
             : activeAuthority
-              ? "Your onboarding acknowledgements are complete. Reporter access is waiting for newsroom activation."
+              ? "Your agreement and authority letter are complete, but access is still inactive. Refresh once; if the access check still fails, contact the newsroom. No separate role promotion is required."
               : "Your agreement is accepted. The newsroom will issue a valid authority letter for your assigned area."
       ));
     } else if (application.status === "active") {
@@ -2712,7 +2783,7 @@ function renderStatus() {
             : pendingAuthority
               ? "Acknowledge the current authority letter issued for your area."
           : activeAuthority
-              ? "Your onboarding acknowledgements are complete. Reporter access is waiting for newsroom activation."
+              ? "Your agreement and authority letter are complete, but access is still inactive. Refresh once; if the access check still fails, contact the newsroom. No separate role promotion is required."
               : "No currently valid acknowledged authority letter was found. Contact an administrator to review your credential."
       ));
     } else if (application.status === "pending") {
@@ -3155,6 +3226,7 @@ function renderReporterDeskFailure(title, description, action) {
   applicationPanel.hidden = true;
   statusPanel.hidden = true;
   credentialsPanel.hidden = true;
+  workflowBoard.hidden = true;
 }
 
 window.addEventListener("beforeunload", (event) => {

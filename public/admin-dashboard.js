@@ -2104,6 +2104,57 @@ function renderReporterAdminSection(section, root, data) {
   }
 
   if (section === "reporter-credentials") {
+    const onboardingRows = (Array.isArray(data.staff) ? data.staff : [])
+      .filter((person) => person.onboarding_status)
+      .map((person) => {
+        let nextAction = "No action";
+        if (!person.reporter_active_access) {
+          if (!person.reporter_agreement_accepted) nextAction = "Reporter: accept the current job agreement";
+          else if (!person.reporter_id_ready || !person.reporter_assignment_ready) {
+            nextAction = "Admin: complete the Reporter Code and current assignment";
+          } else if (!person.reporter_authority_letter_issued) {
+            nextAction = person.reporter_organization_profile_ready
+              ? "Admin: issue an authority letter"
+              : "Admin: verify the organization legal profile";
+          } else if (!person.reporter_authority_letter_accepted) {
+            nextAction = "Reporter: acknowledge the authority letter";
+          } else if (!person.reporter_role_assignment_active) {
+            nextAction = "Admin: inspect the Reporter role assignment";
+          } else {
+            nextAction = "Admin: investigate the access RPC or migration state";
+          }
+        } else if (!person.reporter_id_card_issued) {
+          nextAction = person.reporter_profile_photo_ready
+            ? "Admin: issue the Reporter ID card"
+            : "Admin: request/verify the profile photo before issuing the card";
+        }
+        return {
+          full_name: person.full_name || "—",
+          email: person.email || "—",
+          account_role: person.role || "—",
+          application_status: person.onboarding_status,
+          reporter_code: person.reporter_code || "Missing",
+          agreement: person.reporter_agreement_accepted ? "Accepted" : "Not accepted",
+          assignment: person.reporter_assignment_ready ? "Current" : "Missing",
+          authority_letter: person.reporter_authority_letter_accepted
+            ? "Acknowledged and current"
+            : person.reporter_authority_letter_issued ? "Issued; awaiting acknowledgment" : "Not issued",
+          reporter_role_assignment: person.reporter_role_assignment_active ? "Active" : "Missing",
+          workspace_access: person.reporter_active_access ? "Active" : "Not active",
+          mobile_otp: person.reporter_mobile_otp_verified ? "Verified (optional)" : "Not verified (optional)",
+          id_card: person.reporter_id_card_issued ? "Issued" : "Not issued",
+          access_blockers: (person.reporter_access_blockers || []).join(" ") || "—",
+          next_action: nextAction
+        };
+      });
+    const diagnosticNote = makeElement(
+      "p",
+      "admin-workflow-scope-note",
+      "The account role remains subscriber by design. Reporter workspace access is derived from the onboarding records; there is no manual subscriber-to-reporter promotion."
+    );
+    root.append(diagnosticNote);
+    reporterPanel(root, "Reporter onboarding diagnostics", onboardingRows, "reporter-onboarding-diagnostics");
+
     const credentials = Array.isArray(data.credentials) ? data.credentials : [];
     const rows = credentials.map((credential) => {
       let status = currentCredentialStatus(credential);
@@ -6257,6 +6308,12 @@ function buildTable(rows, section) {
       ? ["applicant_name", "email", "state_name", "reporting_area", "reporter_position", "status"]
       : section === "reporter-credentials"
         ? ["name", "email", "reporter_code", "role", "type", "reference", "status", "scope", "valid_until"]
+        : section === "reporter-onboarding-diagnostics"
+          ? [
+            "full_name", "email", "account_role", "application_status", "reporter_code",
+            "agreement", "assignment", "authority_letter", "reporter_role_assignment",
+            "workspace_access", "mobile_otp", "id_card", "access_blockers", "next_action"
+          ]
         : section === "reporter-document-cleanup"
           ? ["document", "reason", "status", "attempts", "last_error", "requested_at"]
         : section === "reporter-directory"
@@ -6269,7 +6326,7 @@ function buildTable(rows, section) {
     ...rows.flatMap((row) => Object.keys(row))
   ])]
     .filter((key) => !key.startsWith("_") && !excluded.has(key) && !internalColumns.has(key) && key !== "document_url")
-    .slice(0, section === "reporter-credentials" ? 9 : section === "locations" || section === "reporter-applications" || section === "reporter-document-cleanup" ? 7 : section === "reporter-coverage" || section === "reporter-directory" || section === "workflow-directory" ? 7 : 5);
+    .slice(0, section === "reporter-onboarding-diagnostics" ? 14 : section === "reporter-credentials" ? 9 : section === "locations" || section === "reporter-applications" || section === "reporter-document-cleanup" ? 7 : section === "reporter-coverage" || section === "reporter-directory" || section === "workflow-directory" ? 7 : 5);
   const wrapper = makeElement("div", "admin-table-wrap");
   const table = document.createElement("table");
   const head = document.createElement("thead");

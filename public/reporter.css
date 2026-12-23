@@ -1,8 +1,176 @@
 .reporter-main {
   display: grid;
-  width: min(1120px, calc(100% - 48px));
+  width: min(1440px, calc(100% - 48px));
   gap: 12px;
   margin: 24px auto 44px;
+}
+
+.reporter-workflow-board {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(190px, 0.68fr) minmax(500px, 2fr) minmax(190px, 0.68fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.reporter-workflow-board:not(.has-onboarding) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.reporter-workflow-board.is-application-form #reporter-workflow-current > .reporter-workflow-lane-heading,
+.reporter-workflow-board.is-application-form #reporter-current-steps {
+  display: none;
+}
+
+.reporter-workflow-lane {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.reporter-workflow-sidebar {
+  position: sticky;
+  top: 16px;
+  padding: 14px;
+  border: 1px solid #e5e9f0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fff 0%, #fbfcfe 100%);
+  box-shadow: 0 6px 18px rgb(24 36 59 / 4%);
+}
+
+.reporter-workflow-lane-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+}
+
+.reporter-workflow-lane-heading > div {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.reporter-workflow-lane-heading h2 {
+  margin: 0;
+  color: #27334a;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+.reporter-workflow-lane-heading p {
+  margin: 3px 0 0;
+  color: #778297;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.reporter-workflow-lane-number {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 9px;
+  background: #eaf7ef;
+  color: #258052;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.reporter-workflow-lane-number.current {
+  background: #fff0e7;
+  color: #b44d1c;
+}
+
+.reporter-workflow-lane-number.pending {
+  background: #eef1f6;
+  color: #68758b;
+}
+
+.reporter-workflow-count {
+  display: grid;
+  min-width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #eaf7ef;
+  color: #258052;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.reporter-workflow-count.current {
+  background: #fff0e7;
+  color: #b44d1c;
+}
+
+.reporter-workflow-count.pending {
+  background: #eef1f6;
+  color: #68758b;
+}
+
+.reporter-workflow-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reporter-workflow-step {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid #e7eaf0;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.reporter-workflow-step strong {
+  color: #354158;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.reporter-workflow-step > span {
+  color: #718096;
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.reporter-workflow-step.is-current {
+  border-color: #f2c4a8;
+  background: #fffaf6;
+}
+
+.reporter-workflow-step.is-current strong {
+  color: #9d431d;
+}
+
+.reporter-workflow-step.is-optional {
+  border-style: dashed;
+  background: #fafbfd;
+}
+
+.reporter-workflow-empty {
+  padding: 8px 2px;
+  color: #8791a1;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.reporter-workflow-content {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.reporter-workflow-current > .reporter-workflow-steps {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
 .reporter-intro {
@@ -178,8 +346,7 @@
 }
 
 #reporter-application {
-  width: min(100%, 920px);
-  justify-self: center;
+  width: 100%;
   box-sizing: border-box;
 }
 
@@ -514,72 +681,29 @@
   gap: 12px;
 }
 
-.reporter-timeline {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
+@media (max-width: 1120px) {
+  .reporter-workflow-board.has-onboarding {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "current current"
+      "completed pending";
+  }
 
-.reporter-progress-details {
-  min-width: 0;
-  border: 1px solid #e7eaf0;
-  border-radius: 9px;
-  background: #fcfcfd;
-}
+  .reporter-workflow-current {
+    grid-area: current;
+  }
 
-.reporter-progress-details > summary {
-  padding: 10px 12px;
-  color: #27334a;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 700;
-}
+  .reporter-workflow-board.has-onboarding #reporter-workflow-completed {
+    grid-area: completed;
+  }
 
-.reporter-progress-details[open] > summary {
-  border-bottom: 1px solid #e7eaf0;
-}
+  .reporter-workflow-board.has-onboarding #reporter-workflow-pending {
+    grid-area: pending;
+  }
 
-.reporter-progress-details .reporter-timeline {
-  padding: 12px;
-}
-
-.reporter-timeline li {
-  display: grid;
-  gap: 5px;
-  padding: 9px;
-  border-top: 3px solid #e3e7ed;
-  color: #8993a4;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.reporter-timeline li.is-complete {
-  border-color: #4d9c70;
-  color: #27334a;
-}
-
-.reporter-timeline li.is-current {
-  border-color: #ed6b2e;
-  color: #27334a;
-}
-
-.reporter-timeline li.is-rejected {
-  border-color: #bd4d4d;
-  color: #8d2929;
-}
-
-.reporter-timeline li.is-not-applicable {
-  color: #8993a4;
-  opacity: 0.72;
-}
-
-.reporter-timeline li span {
-  color: #8993a4;
-  font-size: 9px;
-  font-weight: 500;
+  .reporter-workflow-sidebar {
+    position: static;
+  }
 }
 
 .reporter-field {
@@ -1094,16 +1218,13 @@
 .reporter-draft-status,
 .reporter-required-hint,
 .reporter-loading,
-.reporter-empty,
-.reporter-timeline li span {
+.reporter-empty {
   color: #5f6b7c;
 }
 
 .reporter-field-help,
 .reporter-draft-status,
-.reporter-required-hint,
-.reporter-timeline li,
-.reporter-timeline li span {
+.reporter-required-hint {
   font-size: 11px;
 }
 
@@ -1113,6 +1234,22 @@
     gap: 10px;
     margin-top: 16px;
     margin-bottom: 36px;
+  }
+
+  .reporter-workflow-board.has-onboarding {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "current"
+      "completed"
+      "pending";
+  }
+
+  .reporter-workflow-current > .reporter-workflow-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reporter-workflow-sidebar {
+    padding: 12px;
   }
 
   .reporter-intro {
@@ -1188,21 +1325,5 @@
   }
   .reporter-confirm-actions .reporter-button {
     flex: 1 1 0;
-  }
-  .reporter-timeline {
-    grid-template-columns: 1fr;
-  }
-  .reporter-timeline li {
-    position: relative;
-    grid-template-columns: 28px 1fr;
-    align-items: start;
-    border-top: 0;
-    border-left: 3px solid #e3e7ed;
-    padding: 10px 12px;
-  }
-  .reporter-timeline li.is-complete,
-  .reporter-timeline li.is-current,
-  .reporter-timeline li.is-rejected {
-    border-left-color: currentColor;
   }
 }

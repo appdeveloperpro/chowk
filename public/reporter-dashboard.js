@@ -108,7 +108,9 @@ function onboardingStep(title, description, state, action = null) {
   const content = el("div", "reporter-dashboard-onboarding-step-copy");
   content.append(el("strong", "", title), el("p", "", description));
   if (action) content.append(action);
-  const badge = statusPill(state === "Complete" ? "completed" : state === "Waiting" ? "scheduled" : "pending");
+  const badge = statusPill(state === "Complete" ? "completed"
+    : state === "Waiting" ? "scheduled"
+      : state === "Check needed" ? "error" : "pending");
   badge.textContent = state;
   item.append(content, badge);
   return item;
@@ -120,6 +122,16 @@ function currentAuthorityLetter(credentials) {
     credential.credential_type === "authority_letter"
       && credential.status === "active"
       && credential.acknowledged_at
+      && credential.valid_from <= today
+      && credential.valid_until >= today
+  );
+}
+
+function currentReporterIdCard(credentials) {
+  const today = indiaDateKey(new Date());
+  return (credentials || []).find((credential) =>
+    credential.credential_type === "id_card"
+      && credential.status === "active"
       && credential.valid_from <= today
       && credential.valid_until >= today
   );
@@ -143,8 +155,12 @@ function renderOnboarding(status, agreement, agreementError = "") {
     return link;
   };
   const application = status.application || {};
+  const reporterCode = status.reporter?.reporter_code || "";
+  const hasCurrentAssignment = (status.reporter?.assignments || [])
+    .some((assignment) => !assignment.effective_to);
   const hasAcceptedAgreement = agreement?.accepted === true;
   const authorityLetter = currentAuthorityLetter(status.credentials);
+  const idCard = currentReporterIdCard(status.credentials);
   const pendingAuthority = (status.credentials || []).some((credential) =>
     credential.credential_type === "authority_letter"
       && credential.status === "pending_acceptance"
@@ -154,6 +170,18 @@ function renderOnboarding(status, agreement, agreementError = "") {
       "Application approved",
       "Your application review is complete.",
       "Complete"
+    ),
+    onboardingStep(
+      "Stable Reporter Code",
+      reporterCode || "No Reporter Code is recorded. Contact the newsroom to check your approved application.",
+      reporterCode ? "Complete" : "Action needed"
+    ),
+    onboardingStep(
+      "Current reporting assignment",
+      hasCurrentAssignment
+        ? "Your current reporting area and position are recorded."
+        : "A current reporting area and position are required for access. Contact the newsroom if they are missing.",
+      hasCurrentAssignment ? "Complete" : "Action needed"
     ),
     onboardingStep(
       "Current Reporter job agreement",
@@ -176,9 +204,21 @@ function renderOnboarding(status, agreement, agreementError = "") {
       authorityLetter ? null : accountAction(pendingAuthority ? "Review authority letter" : "View Reporter account")
     ),
     onboardingStep(
-      "Newsroom access",
-      "Stories and field-work tools unlock after the required onboarding and access assignment are complete.",
-      "Waiting"
+      "Reporter workspace access",
+      status.active_reporter_access === true
+        ? "Your Reporter workspace is active."
+        : hasAcceptedAgreement && Boolean(authorityLetter)
+          ? "Your agreement and authority letter are complete, but access is still inactive. There is no separate role-promotion step; refresh, then contact the newsroom if this persists."
+          : "Access activates when the required agreement and authority-letter steps are complete.",
+      status.active_reporter_access === true ? "Complete"
+        : hasAcceptedAgreement && Boolean(authorityLetter) ? "Check needed" : "Waiting"
+    ),
+    onboardingStep(
+      "Reporter ID card",
+      idCard
+        ? "Your current Reporter ID card is issued."
+        : "The newsroom issues the card separately after you acknowledge the authority letter; the card does not activate access.",
+      idCard ? "Complete" : "Waiting"
     )
   ];
   const list = el("ol", "reporter-dashboard-onboarding-list");
@@ -188,7 +228,7 @@ function renderOnboarding(status, agreement, agreementError = "") {
   cardNode.append(list);
   const completeRequirements = hasAcceptedAgreement && Boolean(authorityLetter);
   const message = completeRequirements
-    ? "Your required acknowledgements are complete. Reporter access is waiting for newsroom activation."
+    ? "Your required acknowledgements are complete. If access is not active, refresh once; no administrator role promotion is required. Contact the newsroom if the access check still fails."
     : application.status === "active"
       ? "Your Reporter account needs an onboarding or access review. Check the steps above, then contact the newsroom if access remains pending."
       : "Your application is approved. Complete the remaining steps above to activate your Reporter workspace.";

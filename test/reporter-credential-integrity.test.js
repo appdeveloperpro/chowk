@@ -123,7 +123,7 @@ test("issued Reporter credentials notify the applicant in their reporter desk", 
 test("admin credential records show Reporter IDs and only one Details action", () => {
   assert.match(admin, /reporter_code: credential\.reporter_code_snapshot \|\| "—"/);
   assert.match(admin, /\["name", "email", "reporter_code", "role", "type", "reference", "status", "scope", "valid_until"\]/);
-  assert.match(admin, /\.slice\(0, section === "reporter-credentials" \? 9/);
+  assert.match(admin, /\.slice\(0, section === "reporter-onboarding-diagnostics" \? 14 : section === "reporter-credentials" \? 9/);
   assert.match(admin, /\["Reporter ID", credential\.reporter_code_snapshot \|\| "—"\]/);
   assert.match(admin, /\["Account email", credential\.owner_email \|\| "—"\]/);
   assert.match(admin, /\$\{person\.email \|\| person\.id\}/);

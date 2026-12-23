@@ -339,7 +339,9 @@ test("reporter credentials require the current agreement but not mobile OTP", ()
   assert.doesNotMatch(optionalReporterOtpMigration, /chowk_reporter_mobile_is_verified\(target_user\)/);
   assert.doesNotMatch(server, /must verify the application mobile number by SMS OTP before credentials can be issued/);
   assert.match(reporterUi, /SMS OTP verification is optional/);
-  assert.match(reporterUi, /View application and onboarding progress/);
+  assert.match(reporterUi, /reporter-workflow-completed/);
+  assert.match(reporterUi, /reporter-workflow-current/);
+  assert.match(reporterUi, /reporter-workflow-pending/);
   assert.doesNotMatch(server, /reporter_applications\?select=user_id,status,service_agreement_accepted_at/);
   assert.match(reporterUi, /This is an in-app acknowledgment recorded with your account, not a certified electronic signature/);
 });

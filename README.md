@@ -884,9 +884,18 @@ identity and reporter photo/scope before credential issuance, and makes public
 credential verification reflect current reporter access. The identity card
 omits emergency-contact and blood-group details; the authority letter and card
 use a snapshot of the verified legal organization identity. A Reporter ID card
-remains pending until authority acceptance; a changed mobile verification,
-agreement or assignment makes the public verification status inactive until
-the onboarding requirements are satisfied again.
+is issued separately after the applicant acknowledges the authority letter; it
+does not activate access. The stable Reporter Code is assigned at application
+approval. A changed agreement or assignment makes public credential
+verification inactive until the current onboarding requirements are satisfied
+again.
+
+Apply `0134_reporter_onboarding_access_diagnostics.sql` after `0133`. It adds
+admin-only onboarding status that reports mobile OTP verification separately
+from Reporter workspace access. This distinction is required because OTP is
+optional; admins can review the current agreement, Reporter Code, assignment,
+authority letter, Reporter role assignment, effective access, and ID-card
+readiness without promoting the stored subscriber account role.
 
 Supabase phone authentication does not include an SMS provider or free SMS
 delivery by default: configure and pay the provider directly, and check its
@@ -894,6 +903,24 @@ current India pricing, sender registration, carrier fees and TRAI DLT
 requirements. Supabase Free-plan MAU allowances and the paid Advanced MFA -
 Phone add-on are separate from the provider's per-SMS charges. Avoid promising
 free OTP delivery based only on the Supabase plan.
+
+To deliver Supabase Auth OTPs through Fast2SMS without replacing Supabase's OTP
+generation or verification, configure a DLT-approved Fast2SMS sender and
+template containing one OTP variable, then set these server-side environment
+variables:
+
+- `FAST2SMS_API_KEY`: Fast2SMS API authorization key.
+- `FAST2SMS_DLT_SENDER_ID`: the approved sender ID.
+- `FAST2SMS_DLT_MESSAGE_ID`: the approved template's numeric message ID.
+- `SUPABASE_SEND_SMS_HOOK_SECRET`: the full `v1,whsec_...` secret generated
+  when configuring Supabase's HTTP **Send SMS** Auth Hook.
+
+Set the hook URL to `https://<your-public-app-domain>/api/hooks/supabase/send-sms`.
+The hook sends Supabase's OTP as the template variable using Fast2SMS's DLT
+route; the approved template must match that variable. Keep Supabase Phone Auth
+enabled and configure the hook under **Authentication → Hooks → Send SMS**.
+This hook changes OTP SMS delivery only; Reporter notification SMS continues
+using its existing provider configuration.
 
 To compare against the live Supabase schema, copy `.env.prisma.example` to
 `.env.prisma` and set `DATABASE_URL` to the `chowk-news-prod` **Session pooler**

@@ -20,6 +20,11 @@ const { decodeArticleReportProof, validateArticleReport } = require("./article-r
 const { inspectReporterApplicationDocument } = require("./reporter-application-documents");
 const { AdminNotificationHub } = require("./admin-notification-hub");
 const { ReporterNotificationDelivery } = require("./reporter-notification-delivery");
+const {
+  createFast2SmsOtpConfig,
+  sendFast2SmsOtp,
+  verifySupabaseSmsHook
+} = require("./fast2sms-otp");
 const { listActiveCategories } = require("./prisma-database");
 const { prismaPostgrestRequest, rememberVerifiedToken } = require("./prisma-postgrest");
 const { isReporterPersonName } = require("./reporter-validation");
@@ -1460,6 +1465,59 @@ async function readJsonBody(request, maxBytes = maxRequestBodyBytes) {
     throw Object.assign(new Error(error.message === "Request body must be a JSON object."
       ? error.message
       : "Request body must be valid JSON."), { statusCode: 400 });
+  }
+}
+
+async function handleSupabaseSmsHook(request, response) {
+  let rawBody;
+  try {
+    rawBody = await readRawBody(request, 16 * 1024);
+  } catch (error) {
+    sendJson(response, error.statusCode || 400, { error: error.message });
+    return;
+  }
+
+  const secret = process.env.SUPABASE_SEND_SMS_HOOK_SECRET?.trim();
+  if (!secret) {
+    console.error("Supabase SMS hook is not configured: SUPABASE_SEND_SMS_HOOK_SECRET is missing.");
+    sendJson(response, 503, { error: "SMS delivery is not configured." });
+    return;
+  }
+  if (!verifySupabaseSmsHook(rawBody, request.headers, secret)) {
+    sendJson(response, 401, { error: "Invalid SMS hook signature." });
+    return;
+  }
+
+  let event;
+  try {
+    event = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    sendJson(response, 400, { error: "SMS hook payload must be valid JSON." });
+    return;
+  }
+  if (!event || typeof event !== "object" || Array.isArray(event)
+      || typeof event.user?.phone !== "string"
+      || typeof event.sms?.otp !== "string") {
+    sendJson(response, 400, { error: "SMS hook payload is incomplete." });
+    return;
+  }
+
+  const config = createFast2SmsOtpConfig();
+  if (!config) {
+    console.error("Supabase SMS hook is not configured: Fast2SMS DLT credentials are incomplete.");
+    sendJson(response, 503, { error: "SMS delivery is not configured." });
+    return;
+  }
+  try {
+    await sendFast2SmsOtp({
+      ...config,
+      phone: event.user.phone,
+      otp: event.sms.otp
+    });
+    sendJson(response, 200, {});
+  } catch (error) {
+    console.error("Supabase SMS hook could not deliver an OTP:", error.message);
+    sendJson(response, 502, { error: "SMS delivery failed. Please retry." });
   }
 }
 
@@ -3537,12 +3595,12 @@ async function adminRoute(request, response, requestUrl, session) {
         }
       }
       let agreementAcceptances = [];
-      let mobileOtpResults = [];
+      let onboardingStatusResults = [];
       let reporterProfiles = [];
       let reporterAssignments = [];
       if (reporterUserIds.length) {
         const userIdChunks = chunksOf(reporterUserIds, 100);
-        const [acceptanceResults, otpResults, reporterProfileResults, reporterAssignmentResults] = await Promise.all([
+        const [acceptanceResults, onboardingResults, reporterProfileResults, reporterAssignmentResults] = await Promise.all([
           currentAgreement
             ? Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
               `/rest/v1/staff_role_agreement_acceptances?select=user_id,role,agreement_version_id,agreement_sha256,rendered_content,rendered_sha256&role=eq.reporter&agreement_version_id=eq.${encodeURIComponent(currentAgreement.id)}&agreement_sha256=eq.${encodeURIComponent(currentAgreement.sha256)}&user_id=in.(${userIds.map(encodeURIComponent).join(",")})`,
@@ -3550,7 +3608,7 @@ async function adminRoute(request, response, requestUrl, session) {
             )))
             : Promise.resolve([]),
           Promise.all(userIdChunks.map((userIds) => supabaseRequest(
-            "/rest/v1/rpc/chowk_admin_reporter_mobile_otp_status",
+            "/rest/v1/rpc/chowk_admin_reporter_onboarding_status",
             { method: "POST", token, body: { target_users: userIds } }
           ))),
           Promise.all(userIdChunks.map((userIds) => supabaseRequestAll(
@@ -3564,7 +3622,7 @@ async function adminRoute(request, response, requestUrl, session) {
         ]);
         const onboardingFailure = [
           ...acceptanceResults,
-          ...otpResults,
+          ...onboardingResults,
           ...reporterProfileResults,
           ...reporterAssignmentResults
         ]
@@ -3576,20 +3634,26 @@ async function adminRoute(request, response, requestUrl, session) {
           return;
         }
         agreementAcceptances = acceptanceResults.flatMap((result) => result.payload || []);
-        mobileOtpResults = otpResults;
+        onboardingStatusResults = onboardingResults;
         reporterProfiles = reporterProfileResults.flatMap((result) => result.payload || []);
         reporterAssignments = reporterAssignmentResults.flatMap((result) => result.payload || []);
       }
       const acceptedReporterIds = new Set(agreementAcceptances
         .filter((acceptance) => isCurrentReporterAgreementAcceptance(acceptance, currentAgreement))
         .map((acceptance) => acceptance.user_id));
-      const verifiedReporterRows = mobileOtpResults.flatMap((result) => result.payload || []);
+      const onboardingStatusRows = onboardingStatusResults.flatMap((result) => result.payload || []);
+      const verifiedReporterRows = onboardingStatusRows.filter((row) => row.mobile_otp_verified === true);
       const verifiedReporterIds = new Set(verifiedReporterRows.map((row) => row.user_id));
       const mobileOtpVerifiedAtByUser = new Map(
         verifiedReporterRows.map((row) => [row.user_id, row.phone_confirmed_at])
       );
       const activeReporterIds = new Set(
-        verifiedReporterRows.filter((row) => row.reporter_access_active).map((row) => row.user_id)
+        onboardingStatusRows.filter((row) => row.reporter_access_active === true).map((row) => row.user_id)
+      );
+      const activeReporterRoleAssignmentIds = new Set(
+        onboardingStatusRows
+          .filter((row) => row.reporter_role_assignment_active === true)
+          .map((row) => row.user_id)
       );
       const reporterIdReadyIds = new Set(reporterProfiles
         .filter((reporter) => typeof reporter.reporter_code === "string" && reporter.reporter_code.trim())
@@ -3610,6 +3674,13 @@ async function adminRoute(request, response, requestUrl, session) {
         && organization.official_email
         && organization.official_phone
       );
+      const todayParts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).formatToParts(new Date()).map((part) => [part.type, part.value]));
+      const today = `${todayParts.year}-${todayParts.month}-${todayParts.day}`;
       const staff = profiles.payload
         .filter((profile) => ["reporter", "moderator", "editor"].includes(profile.role)
           || reporterApplications.has(profile.id))
@@ -3622,12 +3693,57 @@ async function adminRoute(request, response, requestUrl, session) {
           const hasReporterAssignment = isApprovedReporter && reporterAssignmentReadyIds.has(profile.id);
           const hasReporterPhoto = isApprovedReporter
             && profilePhotoReadyApplicationIds.has(String(application.id));
-          const hasAcceptedAuthorityLetter = credentials.payload.some((credential) =>
+          const assignments = reporterAssignments.filter((item) => item.user_id === profile.id);
+          const reporterCode = reporterCodeByUser.get(profile.id) || "";
+          const matchesCurrentAssignment = (credential) => {
+            const scope = credential.scope_snapshot || {};
+            return credential.reporter_code_snapshot === reporterCode
+              && assignments.some((assignment) =>
+                assignment.rto?.state?.state_code === scope.state_code
+                  && assignment.rto?.rto_code === scope.rto_code
+                  && assignment.reporter_position?.position_code === (
+                    scope.reporter_position_code
+                      || scope.reporter_type_code
+                      || scope.reporter_designation_code
+                  )
+              );
+          };
+          const hasMatchingAuthorityLetter = credentials.payload.some((credential) =>
             credential.subject_user_id_snapshot === profile.id
               && credential.credential_type === "authority_letter"
-              && credential.effective_status === "active"
-              && Boolean(credential.acknowledged_at)
+              && ["active", "pending_acceptance"].includes(credential.status)
+              && !credential.revoked_at
+              && matchesCurrentAssignment(credential)
           );
+          const hasMatchingAcknowledgedAuthority = credentials.payload.some((credential) => {
+            if (credential.subject_user_id_snapshot !== profile.id
+                || credential.credential_type !== "authority_letter"
+                || credential.status !== "active"
+                || !credential.acknowledged_at
+                || credential.revoked_at
+                || credential.valid_from > today
+                || credential.valid_until < today
+                || credential.reporter_code_snapshot !== reporterCode
+                || !assignments.length) return false;
+            return matchesCurrentAssignment(credential);
+          });
+          const hasActiveReporterRoleAssignment = activeReporterRoleAssignmentIds.has(profile.id);
+          const hasActiveReporterAccess = activeReporterIds.has(profile.id);
+          const reporterAccessBlockers = [];
+          if (isApprovedReporter && application.status !== "active") {
+            reporterAccessBlockers.push("Application has not reached active status.");
+          }
+          if (!hasAcceptedAgreement) reporterAccessBlockers.push("Current Reporter job agreement is not accepted.");
+          if (!hasReporterId) reporterAccessBlockers.push("Stable Reporter ID is missing.");
+          if (!hasReporterAssignment) reporterAccessBlockers.push("Current reporting assignment is missing.");
+          if (!hasMatchingAcknowledgedAuthority) {
+            reporterAccessBlockers.push("No valid, acknowledged authority letter matches the current Reporter ID and assignment.");
+          }
+          if (!hasActiveReporterRoleAssignment) reporterAccessBlockers.push("Active Reporter role assignment is missing.");
+          if (!hasActiveReporterAccess && !reporterAccessBlockers.length) {
+            reporterAccessBlockers.push("Access check disagrees with the onboarding records; verify database migration state and access RPC.");
+          }
+          const hasAcceptedAuthorityLetter = hasMatchingAcknowledgedAuthority;
           const canIssueReporterCredential = organizationProfileReady
             && hasAcceptedAgreement
             && hasReporterId
@@ -3639,10 +3755,13 @@ async function adminRoute(request, response, requestUrl, session) {
               reporter_agreement_accepted: hasAcceptedAgreement,
               reporter_mobile_otp_verified: hasVerifiedMobile,
               reporter_mobile_otp_verified_at: mobileOtpVerifiedAtByUser.get(profile.id) || null,
-              reporter_active_access: activeReporterIds.has(profile.id),
-              reporter_code: reporterCodeByUser.get(profile.id) || "",
+              reporter_active_access: hasActiveReporterAccess,
+              reporter_role_assignment_active: hasActiveReporterRoleAssignment,
+              reporter_access_blockers: reporterAccessBlockers,
+              reporter_code: reporterCode,
               reporter_id_ready: hasReporterId,
               reporter_assignment_ready: hasReporterAssignment,
+              reporter_organization_profile_ready: organizationProfileReady,
               reporter_assignment_scopes: reporterAssignments
                 .filter((assignment) => assignment.user_id === profile.id)
                 .map((assignment) => ({
@@ -3651,7 +3770,16 @@ async function adminRoute(request, response, requestUrl, session) {
                   reporter_position_code: assignment.reporter_position?.position_code || ""
                 })),
               reporter_profile_photo_ready: hasReporterPhoto,
+              reporter_authority_letter_issued: hasMatchingAuthorityLetter,
               reporter_authority_letter_accepted: hasAcceptedAuthorityLetter,
+              reporter_id_card_issued: credentials.payload.some((credential) =>
+                credential.subject_user_id_snapshot === profile.id
+                  && credential.credential_type === "id_card"
+                  && credential.status === "active"
+                  && !credential.revoked_at
+                  && credential.valid_from <= today
+                  && credential.valid_until >= today
+              ),
               can_issue_id_card: canIssueReporterCredential
                 && hasReporterPhoto
                 && hasAcceptedAuthorityLetter,
@@ -6372,7 +6500,7 @@ async function adminRoute(request, response, requestUrl, session) {
       }
       const reporterUserId = details.payload?.[0]?.user_id;
       const otpStatus = await supabaseRequest(
-        "/rest/v1/rpc/chowk_admin_reporter_mobile_otp_status",
+        "/rest/v1/rpc/chowk_admin_reporter_onboarding_status",
         {
           method: "POST",
           token,
@@ -6395,13 +6523,19 @@ async function adminRoute(request, response, requestUrl, session) {
           details: {
             ...(details.payload?.[0] || {}),
             mobile_otp_verified: Boolean(
-              reporterUserId && (otpStatus.payload || []).some((row) => row.user_id === reporterUserId)
+              reporterUserId && (otpStatus.payload || []).some((row) =>
+                row.user_id === reporterUserId && row.mobile_otp_verified === true
+              )
             ),
             mobile_otp_verified_at: (otpStatus.payload || [])
               .find((row) => row.user_id === reporterUserId)?.phone_confirmed_at || null,
             reporter_access_active: Boolean(
               (otpStatus.payload || []).find((row) => row.user_id === reporterUserId)
                 ?.reporter_access_active
+            ),
+            reporter_role_assignment_active: Boolean(
+              (otpStatus.payload || []).find((row) => row.user_id === reporterUserId)
+                ?.reporter_role_assignment_active
             )
           },
           documents: signedDocuments
@@ -8598,6 +8732,15 @@ const server = http.createServer((request, response) => {
   }
 
   if (requestUrl.pathname === "/reporter/") requestUrl.pathname = "/reporter";
+
+  if (requestUrl.pathname === "/api/hooks/supabase/send-sms") {
+    if (request.method !== "POST") {
+      sendJson(response, 405, { error: "Method not allowed." });
+      return;
+    }
+    void handleSupabaseSmsHook(request, response);
+    return;
+  }
 
   const publicReporterProfileApi = requestUrl.pathname.match(/^\/api\/reporters\/([a-z0-9]+(?:-[a-z0-9]+)*)$/);
   if (publicReporterProfileApi && request.method === "GET") {

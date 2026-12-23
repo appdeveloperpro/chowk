@@ -904,23 +904,23 @@ requirements. Supabase Free-plan MAU allowances and the paid Advanced MFA -
 Phone add-on are separate from the provider's per-SMS charges. Avoid promising
 free OTP delivery based only on the Supabase plan.
 
-To deliver Supabase Auth OTPs through Fast2SMS without replacing Supabase's OTP
-generation or verification, configure a DLT-approved Fast2SMS sender and
-template containing one OTP variable, then set these server-side environment
+To deliver Supabase Auth OTPs through Fast2SMS Quick SMS without replacing
+Supabase's OTP generation or verification, set these server-side environment
 variables:
 
 - `FAST2SMS_API_KEY`: Fast2SMS API authorization key.
-- `FAST2SMS_DLT_SENDER_ID`: the approved sender ID.
-- `FAST2SMS_DLT_MESSAGE_ID`: the approved template's numeric message ID.
 - `SUPABASE_SEND_SMS_HOOK_SECRET`: the full `v1,whsec_...` secret generated
   when configuring Supabase's HTTP **Send SMS** Auth Hook.
 
 Set the hook URL to `https://<your-public-app-domain>/api/hooks/supabase/send-sms`.
-The hook sends Supabase's OTP as the template variable using Fast2SMS's DLT
-route; the approved template must match that variable. Keep Supabase Phone Auth
-enabled and configure the hook under **Authentication → Hooks → Send SMS**.
-This hook changes OTP SMS delivery only; Reporter notification SMS continues
-using its existing provider configuration.
+The hook sends the OTP in the message body using Fast2SMS's Quick SMS route
+(`route: "q"`). Quick SMS pricing is higher than DLT and can change; check the
+current rate before enabling production traffic. Use this route only when
+Fast2SMS has explicitly approved OTP delivery for your account and your use
+complies with applicable requirements. Keep Supabase Phone Auth enabled and
+configure the hook under **Authentication → Hooks → Send SMS**. This hook
+changes OTP SMS delivery only; Reporter notification SMS continues using its
+existing provider configuration.
 
 To compare against the live Supabase schema, copy `.env.prisma.example` to
 `.env.prisma` and set `DATABASE_URL` to the `chowk-news-prod` **Session pooler**

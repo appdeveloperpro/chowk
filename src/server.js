@@ -1504,7 +1504,7 @@ async function handleSupabaseSmsHook(request, response) {
 
   const config = createFast2SmsOtpConfig();
   if (!config) {
-    console.error("Supabase SMS hook is not configured: Fast2SMS DLT credentials are incomplete.");
+    console.error("Supabase SMS hook is not configured: FAST2SMS_API_KEY is missing.");
     sendJson(response, 503, { error: "SMS delivery is not configured." });
     return;
   }

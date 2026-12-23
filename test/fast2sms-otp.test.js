@@ -8,9 +8,7 @@ const {
 } = require("../src/fast2sms-otp");
 
 const env = {
-  FAST2SMS_API_KEY: "test-api-key",
-  FAST2SMS_DLT_SENDER_ID: "CHOWK",
-  FAST2SMS_DLT_MESSAGE_ID: "123456"
+  FAST2SMS_API_KEY: "test-api-key"
 };
 
 function signedHeaders(rawBody, secret) {
@@ -28,14 +26,10 @@ function signedHeaders(rawBody, secret) {
   };
 }
 
-test("Fast2SMS OTP configuration requires an API key and approved DLT identifiers", () => {
-  assert.deepEqual(createFast2SmsOtpConfig(env), {
-    apiKey: "test-api-key",
-    senderId: "CHOWK",
-    messageId: 123456
-  });
-  assert.equal(createFast2SmsOtpConfig({ ...env, FAST2SMS_DLT_MESSAGE_ID: "invalid" }), null);
-  assert.equal(createFast2SmsOtpConfig({ ...env, FAST2SMS_DLT_SENDER_ID: "!" }), null);
+test("Fast2SMS Quick SMS configuration requires only an API key", () => {
+  assert.deepEqual(createFast2SmsOtpConfig(env), { apiKey: "test-api-key" });
+  assert.equal(createFast2SmsOtpConfig({}), null);
+  assert.equal(createFast2SmsOtpConfig({ FAST2SMS_API_KEY: " " }), null);
 });
 
 test("Supabase SMS hook verifies signed payloads and rejects stale or altered requests", () => {
@@ -51,7 +45,7 @@ test("Supabase SMS hook verifies signed payloads and rejects stale or altered re
   }, secret), false);
 });
 
-test("Fast2SMS receives Supabase's OTP through the approved DLT template", async () => {
+test("Fast2SMS Quick SMS receives Supabase's OTP in the message body", async () => {
   let request;
   await sendFast2SmsOtp({
     ...createFast2SmsOtpConfig(env),
@@ -65,10 +59,8 @@ test("Fast2SMS receives Supabase's OTP through the approved DLT template", async
   assert.equal(request.url, "https://www.fast2sms.com/dev/bulkV2");
   assert.equal(request.options.headers.authorization, "test-api-key");
   assert.deepEqual(JSON.parse(request.options.body), {
-    sender_id: "CHOWK",
-    message: 123456,
-    variables_values: "123456",
-    route: "dlt",
+    message: "Your Chowk News verification code is 123456. Do not share this code.",
+    route: "q",
     numbers: "9876543210"
   });
 });

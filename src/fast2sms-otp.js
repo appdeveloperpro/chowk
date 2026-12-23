@@ -5,17 +5,7 @@ const webhookTimestampToleranceSeconds = 5 * 60;
 
 function createFast2SmsOtpConfig(env = process.env) {
   const apiKey = env.FAST2SMS_API_KEY?.trim();
-  const senderId = env.FAST2SMS_DLT_SENDER_ID?.trim().toUpperCase();
-  const messageIdValue = env.FAST2SMS_DLT_MESSAGE_ID?.trim();
-  const messageId = Number(messageIdValue);
-  if (!apiKey
-      || !/^[A-Z0-9]{3,6}$/.test(senderId)
-      || !/^[0-9]+$/.test(messageIdValue)
-      || !Number.isSafeInteger(messageId)
-      || messageId < 1) {
-    return null;
-  }
-  return { apiKey, senderId, messageId };
+  return apiKey ? { apiKey } : null;
 }
 
 function verifySupabaseSmsHook(rawBody, headers, secret, now = Date.now()) {
@@ -59,7 +49,7 @@ function verifySupabaseSmsHook(rawBody, headers, secret, now = Date.now()) {
   return false;
 }
 
-async function sendFast2SmsOtp({ apiKey, senderId, messageId, phone, otp }, fetchImpl = (...args) => fetch(...args)) {
+async function sendFast2SmsOtp({ apiKey, phone, otp }, fetchImpl = (...args) => fetch(...args)) {
   if (!/^\+91[0-9]{10}$/.test(phone) || !/^[0-9]{6}$/.test(otp)) {
     throw new Error("Supabase supplied an invalid Indian phone number or OTP.");
   }
@@ -72,10 +62,8 @@ async function sendFast2SmsOtp({ apiKey, senderId, messageId, phone, otp }, fetc
       accept: "application/json"
     },
     body: JSON.stringify({
-      sender_id: senderId,
-      message: messageId,
-      variables_values: otp,
-      route: "dlt",
+      message: `Your Chowk News verification code is ${otp}. Do not share this code.`,
+      route: "q",
       numbers: phone.slice(3)
     }),
     signal: AbortSignal.timeout(15_000)

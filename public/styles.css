@@ -10,6 +10,13 @@
   --line: #eee5d8;
   --serif: Georgia, "Noto Serif Devanagari", serif;
   --sans: "Noto Sans Devanagari", "Nirmala UI", Mangal, sans-serif;
+  --ui-font-caption: 9px;
+  --ui-font-small: 11px;
+  --ui-font-body: 12px;
+  --ui-font-control: 15px;
+  --ui-font-subheading: 13px;
+  --ui-font-section: 16px;
+  --ui-font-page-heading: clamp(26px, 4vw, 34px);
 }
 
 * {
@@ -21,7 +28,7 @@ body {
   background: var(--paper);
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: var(--ui-font-body);
   line-height: 1.65;
 }
 
@@ -62,7 +69,7 @@ button {
 
 .notice-inner p {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ui-font-caption);
   line-height: 1.65;
 }
 
@@ -108,7 +115,7 @@ button {
 .location-note {
   margin: 0;
   color: #817a70;
-  font-size: 10px;
+  font-size: var(--ui-font-caption);
   text-align: center;
   white-space: nowrap;
 }
@@ -137,7 +144,7 @@ button {
   background: transparent;
   color: var(--ink);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--ui-font-small);
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
@@ -168,7 +175,7 @@ button {
   box-shadow: 0 3px 8px rgb(232 92 6 / 18%);
   color: white;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--ui-font-small);
   font-weight: 700;
   text-decoration: none;
   white-space: nowrap;
@@ -242,7 +249,7 @@ button {
   padding: 0 1px;
   background: transparent;
   color: #645e56;
-  font-size: 12px;
+  font-size: var(--ui-font-small);
   font-weight: 600;
   text-decoration: none;
 }
@@ -279,7 +286,7 @@ button {
   border-radius: 3px;
   background: var(--orange);
   color: white;
-  font-size: 10px;
+  font-size: var(--ui-font-caption);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -287,7 +294,7 @@ button {
 .ticker-copy {
   overflow: hidden;
   color: #e9e3dc;
-  font-size: 11px;
+  font-size: var(--ui-font-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -296,7 +303,7 @@ button {
   margin-left: auto;
   color: #b7ada2;
   font-family: Arial, sans-serif;
-  font-size: 8px;
+  font-size: var(--ui-font-caption);
   letter-spacing: 0.05em;
   white-space: nowrap;
 }
@@ -354,7 +361,7 @@ button {
   max-width: 480px;
   margin: 13px 0 0;
   color: #72675b;
-  font-size: 14px;
+  font-size: var(--ui-font-body);
   line-height: 1.8;
 }
 
@@ -369,7 +376,7 @@ button {
   background: var(--orange);
   box-shadow: 0 7px 16px rgb(232 92 6 / 20%);
   color: white;
-  font-size: 12px;
+  font-size: var(--ui-font-small);
   font-weight: 700;
   text-decoration: none;
   transition: transform 140ms ease, background-color 140ms ease;
@@ -386,7 +393,7 @@ button {
   gap: 9px;
   margin-top: 18px;
   color: #7b7166;
-  font-size: 11px;
+  font-size: var(--ui-font-caption);
 }
 
 .hero-art {
@@ -490,7 +497,7 @@ button {
 .category-chip-status {
   align-self: center;
   color: #716a61;
-  font-size: 11px;
+  font-size: var(--ui-font-caption);
   white-space: nowrap;
 }
 
@@ -506,7 +513,7 @@ button {
   background: var(--white);
   color: #716a61;
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--ui-font-caption);
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
@@ -550,7 +557,7 @@ button {
 
 .section-heading h2 {
   margin: 0;
-  font-size: 21px;
+  font-size: var(--ui-font-section);
   line-height: 1.3;
 }
 
@@ -600,13 +607,13 @@ button {
 
 .empty-state h3 {
   margin: 0 0 3px;
-  font-size: 16px;
+  font-size: var(--ui-font-subheading);
 }
 
 .empty-state p {
   margin: 0 0 12px;
   color: #999187;
-  font-size: 12px;
+  font-size: var(--ui-font-small);
 }
 
 .retry-button {
@@ -643,13 +650,13 @@ button {
   align-items: center;
   gap: 7px;
   margin: 0 0 7px;
-  font-size: 13px;
+  font-size: var(--ui-font-body);
 }
 
 .side-card p {
   margin: 0;
   color: #8d867d;
-  font-size: 11px;
+  font-size: var(--ui-font-caption);
   line-height: 1.75;
 }
 
@@ -784,7 +791,7 @@ button {
   display: inline-flex;
   margin-bottom: 20px;
   color: var(--orange-dark);
-  font-size: 13px;
+  font-size: var(--ui-font-subheading);
   font-weight: 700;
   text-decoration: none;
 }
@@ -957,7 +964,7 @@ button {
 .article-item h3 {
   margin: 8px 0 6px;
   color: #2e2a26;
-  font-size: 17px;
+  font-size: var(--ui-font-subheading);
   line-height: 1.5;
 }
 
@@ -998,14 +1005,14 @@ button {
   margin: 0;
   color: #2e2a26;
   font-family: var(--serif);
-  font-size: clamp(30px, 4vw, 46px);
+  font-size: var(--ui-font-page-heading);
   line-height: 1.2;
 }
 
 .catalogue-heading > p:last-child {
   margin: 10px 0 0;
   color: #766f65;
-  font-size: 14px;
+  font-size: var(--ui-font-body);
 }
 
 .catalogue-grid {
@@ -1068,7 +1075,7 @@ button {
 .legal-document-card h2 {
   margin: 6px 0;
   color: #2e2a26;
-  font-size: 17px;
+  font-size: var(--ui-font-subheading);
   line-height: 1.45;
 }
 
@@ -1775,7 +1782,7 @@ video.catalogue-player {
   display: grid;
   gap: 7px;
   color: #514b44;
-  font-size: 13px;
+  font-size: var(--ui-font-body);
   font-weight: 800;
 }
 

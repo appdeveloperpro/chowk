@@ -40,7 +40,7 @@
   background: transparent;
   color: #706961;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--ui-font-body);
   font-weight: 700;
 }
 
@@ -70,7 +70,7 @@
 .auth-description {
   margin: 8px 0 24px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--ui-font-body);
   line-height: 1.7;
 }
 
@@ -83,7 +83,7 @@
   display: grid;
   gap: 7px;
   color: #514b45;
-  font-size: 12px;
+  font-size: var(--ui-font-small);
   font-weight: 700;
 }
 
@@ -102,7 +102,7 @@
   background: #fffdfa;
   color: var(--ink);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--ui-font-control);
 }
 
 .auth-field input:focus {
@@ -183,7 +183,7 @@
   background: var(--orange);
   color: white;
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--ui-font-body);
   font-weight: 800;
 }
 

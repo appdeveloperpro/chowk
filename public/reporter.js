@@ -2179,12 +2179,27 @@ function dataItem(label, value, code = false) {
   return item;
 }
 
-function workflowStep({ label, state, detail }) {
+function workflowStep({ label, state, detail, action }) {
   const item = element("li", `reporter-workflow-step is-${state}`);
   item.append(
     element("strong", "", label),
     element("span", "", detail)
   );
+  if (state === "optional") {
+    item.append(element("span", "reporter-workflow-step-tag", "Optional"));
+  }
+  if (action === "resume-mobile-verification") {
+    const resume = element("button", "reporter-workflow-resume", "Resume verification");
+    resume.type = "button";
+    resume.addEventListener("click", () => {
+      const panel = document.querySelector("#reporter-mobile-verification");
+      if (!panel) return;
+      panel.open = true;
+      panel.scrollIntoView({ behavior: "smooth", block: "center" });
+      panel.querySelector("summary")?.focus({ preventScroll: true });
+    });
+    item.append(resume);
+  }
   return item;
 }
 
@@ -2202,12 +2217,18 @@ function renderWorkflowLanes(stages) {
   const completed = stages.filter((stage) => stage.state === "complete");
   const current = stages.filter((stage) => stage.state === "current");
   const pending = stages.filter((stage) => stage.state === "waiting");
+  const optional = stages.filter((stage) => stage.state === "optional");
   const completedCount = fillWorkflowLane(completedSteps, completed, "Nothing completed yet.");
   const currentCount = fillWorkflowLane(currentSteps, current, "No action is needed right now.");
-  const pendingCount = fillWorkflowLane(pendingSteps, pending, "No pending steps.");
+  const pendingCount = fillWorkflowLane(
+    pendingSteps,
+    pending,
+    optional.length ? "No required steps pending." : "No pending steps."
+  );
+  optional.forEach((stage) => pendingSteps.append(workflowStep(stage)));
   completedLane.querySelector(".reporter-workflow-count").textContent = String(completedCount);
   workflowBoard.querySelector("#reporter-workflow-current .reporter-workflow-count").textContent = String(currentCount);
-  pendingLane.querySelector(".reporter-workflow-count").textContent = String(pendingCount);
+  pendingLane.querySelector(".reporter-workflow-count").textContent = String(pendingCount + optional.length);
 }
 
 function startReporterOtpCooldown(sendButton) {
@@ -2230,6 +2251,7 @@ function startReporterOtpCooldown(sendButton) {
 function renderReporterMobileOtp(application) {
   if (!["approved", "active"].includes(application.status)) return;
   const panel = element("details", "reporter-onboarding-step");
+  panel.id = "reporter-mobile-verification";
   panel.open = reporterOtpSentFor === String(application.id);
   panel.append(element("summary", "reporter-onboarding-summary", "Optional mobile verification"));
   const digits = String(application.private_details?.mobile_number || "").replace(/\D/g, "");
@@ -2597,12 +2619,15 @@ function renderStatus() {
             : ["approved", "active"].includes(application.status) ? "Your action" : "After approval"
       },
       {
-        label: "Optional mobile check",
+        label: "Mobile number verification",
         state: isRejected ? "not-applicable"
           : mobileVerified ? "complete"
-            : "not-applicable",
+            : ["approved", "active"].includes(application.status) ? "optional" : "not-applicable",
         detail: isRejected ? "Not applicable"
-          : mobileVerified ? "Verified · optional" : "Optional"
+          : mobileVerified ? "Verified by SMS OTP · optional"
+            : "Not verified; optional and does not affect Reporter access",
+        action: !mobileVerified && ["approved", "active"].includes(application.status)
+          ? "resume-mobile-verification" : ""
       },
       {
         label: "Authority letter",

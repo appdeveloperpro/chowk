@@ -10,7 +10,7 @@
 
 .organization-workspace-heading > span {
   color: #a55f38;
-  font-size: 11px;
+  font-size: var(--ui-font-caption);
   font-weight: 800;
   letter-spacing: .12em;
 }
@@ -18,11 +18,12 @@
 .organization-workspace-heading h1 {
   margin: 10px 0;
   color: #252a33;
-  font-size: clamp(30px, 5vw, 44px);
+  font-size: var(--ui-font-page-heading);
 }
 
 .organization-workspace-heading p {
   color: #656b76;
+  font-size: var(--ui-font-body);
 }
 
 .organization-workspace-heading a {
@@ -80,6 +81,14 @@
 .organization-record-card h3 {
   margin: 0;
   color: #282d35;
+}
+
+.organization-model-panel h2 {
+  font-size: var(--ui-font-section);
+}
+
+.organization-record-card h3 {
+  font-size: var(--ui-font-subheading);
 }
 
 .organization-record-list {
@@ -166,6 +175,7 @@
   background: #fffdfa;
   color: inherit;
   font: inherit;
+  font-size: var(--ui-font-control);
 }
 
 .organization-record-form input[type="checkbox"] {
@@ -205,6 +215,7 @@
   border-radius: 7px;
   color: inherit;
   font: inherit;
+  font-size: var(--ui-font-control);
 }
 
 @media (max-width: 600px) {

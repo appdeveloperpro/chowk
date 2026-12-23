@@ -76,14 +76,14 @@
 .admin-login-intro h1 {
   margin: 8px 0 6px;
   color: #242c3a;
-  font-size: 28px;
+  font-size: var(--ui-font-page-heading);
   letter-spacing: -0.04em;
 }
 
 .admin-login-intro p {
   margin: 0;
   color: #858b97;
-  font-size: 13px;
+  font-size: var(--ui-font-small);
   line-height: 1.7;
 }
 
@@ -109,7 +109,7 @@
   background: #fffdfa;
   color: var(--ink);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--ui-font-control);
 }
 
 .admin-login-form input:focus {
@@ -179,7 +179,7 @@
   background: #f5f7fb;
   color: #17233b;
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: var(--ui-font-body);
 }
 
 .admin-shell {
@@ -800,7 +800,7 @@
 .admin-page-heading h1 {
   margin: 6px 0 5px;
   color: #18243b;
-  font-size: clamp(25px, 3vw, 32px);
+  font-size: var(--ui-font-page-heading);
   letter-spacing: -0.04em;
 }
 
@@ -3549,7 +3549,7 @@
 
 .admin-reviewer-access-panel > .admin-workflow-scope-note {
   padding: 14px 16px;
-  font-size: 14px;
+  font-size: var(--ui-font-body);
   line-height: 1.75;
 }
 
@@ -3589,6 +3589,35 @@
 
 .admin-dashboard-body :is(.admin-panel, .admin-json-dialog, .admin-confirm-dialog, .admin-message-dialog) :focus-visible {
   scroll-margin-block: 16px;
+}
+
+.admin-dashboard-body .admin-page-heading h1 {
+  font-size: var(--ui-font-page-heading);
+}
+
+.admin-dashboard-body .admin-page-heading p,
+.admin-dashboard-body .admin-empty {
+  font-size: var(--ui-font-small);
+}
+
+.admin-dashboard-body .admin-panel-heading h2,
+.admin-dashboard-body .admin-reviewer-access-panel > h2,
+.admin-dashboard-body .admin-confirm-content h2 {
+  font-size: var(--ui-font-section);
+}
+
+.admin-dashboard-body :is(
+  .admin-primary-button,
+  .admin-secondary-button,
+  .admin-row-button,
+  .admin-sign-out,
+  .admin-role-select
+) {
+  font-size: var(--ui-font-body);
+}
+
+.admin-dashboard-body :is(input, select, textarea) {
+  font-size: var(--ui-font-control);
 }
 
 @media (max-width: 1024px) {

@@ -7,6 +7,13 @@
   --workspace-accent: #e8662e;
   --workspace-accent-dark: #c94d1c;
   --workspace-bg: #f4f6fb;
+  --ui-font-caption: 9px;
+  --ui-font-small: 11px;
+  --ui-font-body: 12px;
+  --ui-font-control: 15px;
+  --ui-font-subheading: 13px;
+  --ui-font-section: 16px;
+  --ui-font-page-heading: clamp(26px, 4vw, 34px);
 }
 
 .workspace-body {
@@ -16,6 +23,7 @@
   background: var(--workspace-bg);
   color: var(--workspace-ink);
   font-family: Inter, "Segoe UI", Arial, sans-serif;
+  font-size: var(--ui-font-body);
 }
 
 .workspace-body.workspace-embedded {
@@ -137,7 +145,7 @@
   display: block;
   margin-top: 3px;
   color: #929bad;
-  font-size: 9px;
+  font-size: var(--ui-font-caption);
   letter-spacing: .15em;
 }
 
@@ -166,7 +174,7 @@
   padding: 0 12px;
   border-radius: 9px;
   color: #69768a;
-  font-size: 12px;
+  font-size: var(--ui-font-body);
   font-weight: 650;
   text-decoration: none;
   transition: background .16s ease, color .16s ease;
@@ -213,7 +221,7 @@
 
 .workspace-sidebar-note strong {
   color: #455269;
-  font-size: 10px;
+  font-size: var(--ui-font-small);
 }
 
 .workspace-sidebar-note small {
@@ -239,7 +247,7 @@
 .workspace-public-link {
   padding: 0 10px;
   color: #78859a;
-  font-size: 10px;
+  font-size: var(--ui-font-small);
   font-weight: 650;
   text-decoration: none;
 }
@@ -295,7 +303,7 @@
   box-shadow: none;
   color: #d65b2b;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--ui-font-section);
 }
 
 .workspace-user-copy strong,
@@ -358,7 +366,7 @@
 .workspace-hero h1 {
   margin: 9px 0 7px;
   color: #1b273a;
-  font-size: clamp(25px, 3.2vw, 34px);
+  font-size: var(--ui-font-page-heading);
   font-weight: 750;
   letter-spacing: -.045em;
   line-height: 1.15;
@@ -618,7 +626,7 @@
 }
 
 .workspace-panel-heading p {
-  font-size: 10px;
+  font-size: var(--ui-font-caption);
 }
 
 .workspace-story-count {
@@ -1387,6 +1395,14 @@
   .workspace-main-inner {
     gap: 18px;
   }
+}
+
+.workspace-body .workspace-panel-heading h2 {
+  font-size: var(--ui-font-section);
+}
+
+.workspace-body :is(input, select, textarea) {
+  font-size: var(--ui-font-control);
 }
 
 @media (max-width: 520px) {

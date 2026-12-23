@@ -156,6 +156,38 @@
   background: #fafbfd;
 }
 
+.reporter-workflow-step > .reporter-workflow-step-tag {
+  width: fit-content;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eef1f6;
+  color: #596579;
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.reporter-workflow-resume {
+  justify-self: start;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--orange);
+  color: #fff;
+  font: 700 11px var(--reporter-font, Arial, sans-serif);
+  cursor: pointer;
+}
+
+.reporter-workflow-resume:hover {
+  background: var(--orange-dark);
+}
+
+.reporter-workflow-resume:focus-visible {
+  outline: 3px solid rgb(255 105 11 / 28%);
+  outline-offset: 2px;
+}
+
 .reporter-workflow-empty {
   padding: 8px 2px;
   color: #8791a1;
@@ -1200,7 +1232,7 @@
 }
 
 .reporter-credential-actions a.reporter-button:not(.secondary) {
-  color: #111827;
+  color: #fff;
 }
 
 .reporter-loading,

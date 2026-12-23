@@ -164,7 +164,7 @@ test("authority acknowledgement tells applicants the exact account name to type"
 });
 
 test("primary reporter dashboard links retain high-contrast text inside action rows", () => {
-  assert.match(reporterCss, /\.reporter-credential-actions a\.reporter-button:not\(\.secondary\)\s*\{[^}]*color:\s*#111827;/);
+  assert.match(reporterCss, /\.reporter-credential-actions a\.reporter-button:not\(\.secondary\)\s*\{[^}]*color:\s*#fff;/);
 });
 
 test("public credential status follows current reporter access and does not expose emergency details", () => {

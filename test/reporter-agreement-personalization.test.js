@@ -134,7 +134,7 @@ test("agreement edits suggest a unique version and preserve published acceptance
 test("application reviewer access instructions have readable spacing", () => {
   assert.match(adminDashboard, /admin-panel admin-reviewer-access-panel/);
   assert.match(adminCss, /\.admin-reviewer-access-panel \{\s*display: grid;\s*gap: 16px;\s*padding: 22px;/);
-  assert.match(adminCss, /\.admin-reviewer-access-panel > \.admin-workflow-scope-note \{\s*padding: 14px 16px;\s*font-size: 14px;\s*line-height: 1\.75;/);
+  assert.match(adminCss, /\.admin-reviewer-access-panel > \.admin-workflow-scope-note \{\s*padding: 14px 16px;\s*font-size: var\(--ui-font-body\);\s*line-height: 1\.75;/);
 });
 
 test("published agreement changes use new versions and preserve accepted wording on deletion", () => {

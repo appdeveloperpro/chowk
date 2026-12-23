@@ -46,6 +46,14 @@ test("Reporter application uses responsive completed, current, and pending lanes
   assert.match(reporterCss, /@media \(max-width: 620px\)[\s\S]*"current"[\s\S]*"completed"[\s\S]*"pending"/);
 });
 
+test("Skipped optional mobile verification stays visible and can be resumed", () => {
+  assert.match(reporter, /label: "Mobile number verification"/);
+  assert.match(reporter, /Not verified; optional and does not affect Reporter access/);
+  assert.match(reporter, /action: !mobileVerified[\s\S]*"resume-mobile-verification"/);
+  assert.match(reporter, /panel\.id = "reporter-mobile-verification"/);
+  assert.match(reporter, /Resume verification/);
+});
+
 test("admin credentials page shows actionable Reporter onboarding diagnostics", () => {
   assert.match(server, /reporter_access_blockers: reporterAccessBlockers/);
   assert.match(server, /reporter_authority_letter_issued: hasMatchingAuthorityLetter/);

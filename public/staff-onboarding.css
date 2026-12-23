@@ -20,7 +20,7 @@
 .staff-onboarding-intro h1 {
   margin: 10px 0 12px;
   color: #202b40;
-  font-size: clamp(30px, 5vw, 45px);
+  font-size: var(--ui-font-page-heading);
   letter-spacing: -.055em;
   line-height: 1.08;
 }
@@ -29,7 +29,7 @@
   max-width: 620px;
   margin: 0 auto;
   color: #737f92;
-  font-size: 14px;
+  font-size: var(--ui-font-body);
   line-height: 1.75;
 }
 
@@ -80,7 +80,7 @@
 }
 
 .staff-agreement-panel h2 {
-  font-size: 20px;
+  font-size: var(--ui-font-section);
 }
 
 .staff-agreement-panel h3 {
@@ -226,7 +226,7 @@
 .staff-form-card-heading h2 {
   margin: 1px 0 5px;
   color: #28354c;
-  font-size: 17px;
+  font-size: var(--ui-font-subheading);
   letter-spacing: -.025em;
 }
 
@@ -282,7 +282,7 @@
   background: #fbfcfd;
   color: #26334b;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ui-font-control);
   font-weight: 500;
   transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
 }

@@ -11,6 +11,7 @@ const server = read("../src/server.js");
 const html = read("../public/reporter-dashboard.html");
 const css = read("../public/reporter-dashboard.css");
 const themeCss = read("../public/reporter-theme.css");
+const globalCss = read("../public/styles.css");
 const dashboard = read("../public/reporter-dashboard.js");
 const reporter = read("../public/reporter.js");
 const prisma = read("../prisma/schema.prisma");
@@ -46,11 +47,23 @@ test("Reporter desk and dashboard share readable typography and accessible contr
   assert.match(read("../public/reporter.html"), /\/reporter-theme\.css/);
   assert.match(themeCss, /--reporter-ink:\s*#263248/);
   assert.match(themeCss, /--reporter-muted:\s*#657188/);
-  assert.match(themeCss, /\.reporter-dashboard-body\s*\{[^}]*font-size:\s*14px/s);
-  assert.match(themeCss, /\.reporter-dashboard-nav-item\s*\{[^}]*font-size:\s*13px/s);
-  assert.match(themeCss, /\.reporter-dashboard-page-heading p\s*\{[^}]*font-size:\s*14px/s);
+  assert.match(themeCss, /--reporter-type-(?:caption|small|body|subheading|section|page-heading):/);
+  assert.match(themeCss, /--reporter-type-body:\s*var\(--ui-font-body\)/);
+  assert.match(themeCss, /\.reporter-page \.reporter-data-item strong\s*\{[^}]*font-size:\s*var\(--reporter-type-body\)/s);
+  assert.match(themeCss, /\.reporter-dashboard-body\s*\{[^}]*font-size:\s*var\(--reporter-type-body\)/s);
+  assert.match(themeCss, /\.reporter-dashboard-nav-item\s*\{[^}]*font-size:\s*var\(--reporter-type-small\)/s);
+  assert.match(themeCss, /\.reporter-dashboard-page-heading p\s*\{[^}]*font-size:\s*var\(--reporter-type-small\)/s);
   assert.match(css, /\.reporter-dashboard-card\s*\{[^}]*border-radius:\s*14px/s);
   assert.match(css, /\.reporter-dashboard-loading::before\s*\{[^}]*animation:\s*reporter-dashboard-spin/s);
+});
+
+test("site UI typography is compact without shrinking article or legal reading text", () => {
+  assert.match(globalCss, /--ui-font-caption:\s*9px/);
+  assert.match(globalCss, /--ui-font-small:\s*11px/);
+  assert.match(globalCss, /--ui-font-body:\s*12px/);
+  assert.match(globalCss, /--ui-font-control:\s*15px/);
+  assert.match(globalCss, /\.article-detail-body\s*\{[^}]*font-size:\s*16px/s);
+  assert.match(globalCss, /\.legal-document-card p\s*\{[^}]*font-size:\s*12px/s);
 });
 
 test("Reporter dashboard cards have defined desktop and responsive grid spans", () => {
